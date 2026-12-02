@@ -1170,5 +1170,151 @@ class TestDeleteOptionInProcessor(unittest.TestCase):
         mock_delete.assert_not_called()
 
 
+# ============================================================
+#  photo_processor.suggest_photo_date_from_tifs / EBN+EBO ohne --timestamp  (Issue #36)
+#  Datum für DMC-4-Thumbnails (TIF) aus TIFFTAG_DATETIME. TIFF-Header gemockt.
+# ============================================================
+def _fake_tiff_header(dates_by_name):
+    """Ersatz für _fast_tiff_to_gdalinfo_text: liefert TIFFTAG_DATETIME pro Dateiname."""
+    def _fake(path):
+        dt = dates_by_name.get(Path(path).name)
+        return f" TIFFTAG_DATETIME={dt}" if dt else ""
+    return _fake
+
+
+class TestSuggestPhotoDateFromTifs(unittest.TestCase):
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _run(self, dates_by_name, extra_files=()):
+        for name in list(dates_by_name) + list(extra_files):
+            (self.tmp / name).write_bytes(b"")
+        with patch.object(photo_processor, '_fast_tiff_to_gdalinfo_text',
+                          side_effect=_fake_tiff_header(dates_by_name)):
+            return photo_processor.suggest_photo_date_from_tifs(self.tmp)
+
+    def test_ein_datum_aus_tiff_header(self):
+        date_, info = self._run({
+            "001_id111cL150156.tif": "2025:07:10 08:00:28",
+            "001_id111cL150157.tif": "2025:07:10 08:00:28",
+            "002_id112cL150157.TIFF": "2025:07:10 08:01:05",
+        })
+        self.assertEqual(date_, "2025-07-10")
+        self.assertIn("3 Dateien", info)
+
+    def test_dateien_ohne_datum_werden_mitgezaehlt(self):
+        date_, info = self._run({"001_id111cL150156.tif": "2025:07:10 08:00:28",
+                                 "002_id112cL150157.tif": None})
+        self.assertEqual(date_, "2025-07-10")
+        self.assertIn("1 ohne Datum", info)
+
+    def test_mehrere_tage_gibt_none_mit_liste(self):
+        date_, info = self._run({"a.tif": "2025:07:10 23:59:50",
+                                 "b.tif": "2025:07:11 00:00:10"})
+        self.assertIsNone(date_)
+        self.assertIn("2025-07-10", info)
+        self.assertIn("2025-07-11", info)
+
+    def test_kein_datum_lesbar_gibt_none_kein_heutiges_datum(self):
+        date_, info = self._run({"a.tif": None, "b.tif": None})
+        self.assertIsNone(date_)
+        self.assertIn("TIFFTAG_DATETIME", info)
+
+    def test_keine_tif_dateien_gibt_none(self):
+        date_, _ = self._run({}, extra_files=["foto.jpg"])
+        self.assertIsNone(date_)
+
+
+class TestPhotoDateInProcessor(unittest.TestCase):
+
+    DATES = {"001_id111cL150157.tif": "2025:07:10 08:00:28",
+             "002_id112cL150157.tif": "2025:07:10 08:01:05"}
+
+    def setUp(self):
+        self._orig_cwd = os.getcwd()
+        self._tmp_root = tempfile.mkdtemp()
+        os.chdir(self._tmp_root)
+        self.tif_dir = Path(self._tmp_root) / "thumbs"
+        self.tif_dir.mkdir()
+        for name in self.DATES:
+            (self.tif_dir / name).write_bytes(b"")
+        self.jpg_dir = Path(self._tmp_root) / "jpgs"
+        self.jpg_dir.mkdir()
+        (self.jpg_dir / "foto.jpg").write_bytes(b"")
+        self._header = patch.object(photo_processor, '_fast_tiff_to_gdalinfo_text',
+                                    side_effect=_fake_tiff_header(self.DATES))
+        self._header.start()
+
+    def tearDown(self):
+        self._header.stop()
+        logging_root = __import__('logging').getLogger()
+        for h in list(logging_root.handlers):
+            if isinstance(h, __import__('logging').FileHandler):
+                logging_root.removeHandler(h)
+                h.close()
+        os.chdir(self._orig_cwd)
+        shutil.rmtree(self._tmp_root, ignore_errors=True)
+
+    def _main(self, product, input_dir, inputs=None):
+        fake_argv = ['rapidmapping_processor.py', '--product', product,
+                     '--input', str(input_dir), '--upload=False']
+        input_patch = (patch('builtins.input', side_effect=inputs) if inputs is not None
+                       else patch('builtins.input', side_effect=AssertionError("kein Dialog erwartet")))
+        with patch.object(sys, 'argv', fake_argv), input_patch, \
+             patch.object(rapidmapping_processor, 'process_photos_workflow', return_value=True) as mock_wf:
+            exit_code = rapidmapping_processor.main()
+        return exit_code, mock_wf
+
+    def test_input_has_tifs(self):
+        self.assertTrue(rapidmapping_processor._input_has_tifs(self.tif_dir))
+        self.assertFalse(rapidmapping_processor._input_has_tifs(self.jpg_dir))
+        self.assertFalse(rapidmapping_processor._input_has_tifs(Path(self._tmp_root) / "fehlt"))
+
+    def test_cli_ebn_ohne_timestamp_mit_tif_laeuft_ohne_nachfrage(self):
+        exit_code, mock_wf = self._main('ebn', self.tif_dir)
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(mock_wf.call_args[0][2], "2025-07-10")
+
+    def test_cli_ebo_verhaelt_sich_gleich(self):
+        exit_code, mock_wf = self._main('ebo', self.tif_dir)
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(mock_wf.call_args[0][1], ProductType.EBO)
+        self.assertEqual(mock_wf.call_args[0][2], "2025-07-10")
+
+    def test_cli_mehrere_tage_bricht_ab_ohne_verarbeitung(self):
+        (self.tif_dir / "003_id113cL150157.tif").write_bytes(b"")
+        self.DATES["003_id113cL150157.tif"] = "2025:07:11 00:00:10"
+        try:
+            exit_code, mock_wf = self._main('ebn', self.tif_dir)
+        finally:
+            del self.DATES["003_id113cL150157.tif"]
+        self.assertEqual(exit_code, 1)
+        mock_wf.assert_not_called()
+
+    def test_jpg_ordner_ohne_timestamp_fragt_weiterhin_nach(self):
+        # Dialog: Umgebung, (kein Upload) ... Datum von Hand, dann Start bestätigen
+        answers = iter(["2025-09-03", "j"])
+        def _answer(prompt=""):
+            return next(answers)
+        with patch.object(rapidmapping_processor, 'prompt_environment', return_value='INT'):
+            exit_code, mock_wf = self._main('ebn', self.jpg_dir, inputs=_answer)
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(mock_wf.call_args[0][2], "2025-09-03")
+
+    def test_dialog_enter_uebernimmt_vorschlag(self):
+        with patch('builtins.input', return_value=""):
+            d = rapidmapping_processor.get_photo_date(self.tif_dir, ProductType.EBN, interactive=True)
+        self.assertEqual(d, "2025-07-10")
+
+    def test_dialog_eingabe_ueberschreibt_vorschlag(self):
+        with patch('builtins.input', side_effect=["2025-07-10t080028", "2025-07-09"]):
+            d = rapidmapping_processor.get_photo_date(self.tif_dir, ProductType.EBN, interactive=True)
+        self.assertEqual(d, "2025-07-09")   # voller Zeitstempel wird bei EBN abgelehnt
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

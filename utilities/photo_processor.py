@@ -1505,6 +1505,57 @@ def process_single_photo(
         return None
 
 
+def suggest_photo_date_from_tifs(input_dir: Path) -> Tuple[Optional[str], str]:
+    """
+    Liest das Aufnahmedatum für EBN/EBO aus den TIF-Dateien (DMC-4-Thumbnails),
+    damit --timestamp entfallen kann (Issue #36).
+
+    Quelle ist nur TIFFTAG_DATETIME im TIFF-Header, also dieselbe Quelle wie für
+    die Bild-Items. Ordnername, Änderungsdatum oder das heutige Datum werden NIE
+    verwendet.
+
+    Dateiauswahl wie im TIF-Modus von process_individual_photos: alle .tif/.tiff
+    direkt im Ordner. Es werden alle Dateien gelesen, damit mehrere Tage im
+    Ordner erkannt werden.
+
+    Returns:
+        (date, info): date = 'YYYY-MM-DD' oder None.
+        None, wenn keine TIF-Dateien, kein Datum lesbar oder mehrere Tage
+        gefunden wurden; info erklärt dann den Grund.
+    """
+    from collections import Counter
+    from concurrent.futures import ThreadPoolExecutor
+
+    tif_files = sorted(p for p in Path(input_dir).iterdir()
+                       if p.is_file() and p.suffix.lower() in {'.tif', '.tiff'})
+    if not tif_files:
+        return None, "Keine TIF-Dateien im Input-Verzeichnis."
+
+    def _read_date(tif: Path) -> Optional[str]:
+        dt = _parse_tifftag_datetime(_fast_tiff_to_gdalinfo_text(tif))
+        return dt[:10].replace(':', '-') if dt else None   # "2025:07:10 08:00:28" -> "2025-07-10"
+
+    with ThreadPoolExecutor(max_workers=16) as executor:
+        dates = list(executor.map(_read_date, tif_files))
+
+    counts = Counter(d for d in dates if d)
+    missing = dates.count(None)
+
+    if not counts:
+        return None, (f"In keiner der {len(tif_files)} TIF-Dateien steht ein Aufnahmedatum "
+                      f"(TIFFTAG_DATETIME fehlt).")
+    if len(counts) > 1:
+        found = ", ".join(f"{d} ({n} Dateien)" for d, n in sorted(counts.items()))
+        return None, f"Die TIF-Dateien stammen von mehreren Tagen: {found}."
+
+    date = next(iter(counts))
+    info = f"aus TIFF-Header ({counts[date]} Dateien"
+    if missing:
+        info += f", {missing} ohne Datum"
+    info += ")"
+    return date, info
+
+
 def process_individual_photos(
     input_dir: Path,
     output_dir: Path,

@@ -422,8 +422,16 @@ Lauf mit klarer Fehlermeldung ab, statt die Konvertierung zu versuchen.
 ### 2. Einzelbilder (Nadir/Oblique)
 
 #### Input Requirements
-- **Verzeichnis mit JPEG-Dateien**
-- **EXIF-Daten erforderlich**: GPS + Zeitstempel
+- **Verzeichnis mit JPEG-Dateien** (GPS + Zeitstempel aus EXIF) **oder mit TIF-Dateien** (DMC-4-Thumbnails, z.B. `001_id111cL150157.tif`, Zeitstempel aus `TIFFTAG_DATETIME`)
+- Liegen TIF-Dateien im Ordner, wird im TIF-Modus verarbeitet
+
+#### Datum (`--timestamp`)
+Das Datum bestimmt das KML-/CSV-Overview-Item (`ram-YYYY-MM-DDt23595900`) und welche Items die KML-/CSV-Abfrage findet. Die Uhrzeit pro Bild kommt immer aus den Dateien.
+
+- **TIF (DMC-4-Thumbnails), EBN und EBO:** `--timestamp` ist **optional**. Fehlt er, wird das Datum aus `TIFFTAG_DATETIME` aller TIF-Dateien gelesen (dieselbe Quelle wie für die Bild-Items). Im CLI läuft das ohne Rückfrage; im Dialog erscheint das Datum als **Vorschlag** (Enter = übernehmen).
+  - Stammen die Dateien von **mehreren Tagen** oder steht in keiner Datei ein Datum, bricht der CLI-Lauf mit Erklärung ab: dann `--timestamp` angeben oder die Dateien pro Tag in eigene Ordner legen.
+  - Ordnername, Änderungsdatum der Datei oder das heutige Datum werden **nie** verwendet.
+- **JPEG:** wie bisher, das Datum muss angegeben werden (`--timestamp YYYY-MM-DD` oder im Dialog).
 
 #### Workflow
 ```
@@ -977,6 +985,9 @@ python rapidmapping_processor.py --product ebn --input C:\data\rm --timestamp 20
 # EBO (Einzelbilder Oblique)
 python rapidmapping_processor.py --product ebo --input /data/rm --timestamp 2025-09-03
 
+# EBN/EBO mit DMC-4-Thumbnails (TIF) — Datum aus dem TIFF-Header, kein --timestamp nötig
+python rapidmapping_processor.py --product ebn --input C:\data\dmc4-thumbnails
+
 # QDOP RGB Mosaic — Zeitstempel mit Hundertelsekunden
 python rapidmapping_processor.py --product qdop-rgb --input /data/rm --timestamp 2024-07-15t14300000
 
@@ -1238,6 +1249,7 @@ MIT
 - **QDOP-DMC4: Zeitstempel aus den Streifen-Dateinamen (Issue #24)**: `--timestamp` ist bei `qdop-dmc4` optional. Uhrzeit (und Monat/Tag) kommen aus dem frühesten Streifen (`MMDD_hhmm_Linie_..._RGBN.tif`), das Jahr aus der Systemzeit (bei Zukunftsdatum Vorjahr). Im Dialog wird der Zeitstempel als Vorschlag angezeigt und es werden bereits vorhandene Items desselben Tages aufgelistet. Neue Funktion `configuration.suggest_dmc4_timestamp()`. Ohne passenden Dateinamen wird nie das heutige Datum eingesetzt
 - **STAC-Daten löschen in der EXE (Issue #30)**: Neue Optionen `--delete asset|item|date` und `--target`, im Dialog als Startfrage "Erweitert: STAC-Daten LÖSCHEN". Immer mit Anzeige und zwei Bestätigungen (`yes`, `I agree`). Die Logik in `utilities/util_stac_delete_ram.py` ist jetzt aus `rapidmapping_processor.py` importierbar (Imports repariert, URLs aus `configuration.py`), Ausgaben gehen ins Logging und damit in die Log-Datei. Ein Asset, das STAC mit 404 meldet (bereits gelöscht), blockiert das Löschen des Items nicht mehr
 - **README**: DeepWiki-Badge repariert (neue Bild-URL), Projektstruktur und Installations-Nummerierung aktualisiert
+- **EBN/EBO: Datum für DMC-4-Thumbnails (TIF) aus dem TIFF-Header (Issue #36)**: Liegen TIF-Dateien im Input-Verzeichnis, ist `--timestamp` optional. Das Datum kommt aus `TIFFTAG_DATETIME` aller Dateien (neue Funktion `photo_processor.suggest_photo_date_from_tifs()`); bei mehreren Tagen oder ohne Datum Abbruch mit Erklärung, nie das heutige Datum. Im Dialog als Vorschlag. Für JPEG bleibt das Datum Pflicht
 
 ### v2.4 (2025-09)
 - **GUI**: Formularbasierte Oberfläche (`0_GUI_rapidmapping_STACimport.py`) als Alternative zur CLI, baut dieselben CLI-Flags und läuft weiterhin über `rapidmapping_processor.py`/`.exe` als Subprocess

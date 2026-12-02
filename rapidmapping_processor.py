@@ -1137,9 +1137,9 @@ def main():
                         help='Produkttyp: ebn, ebo, qdop-rgb, qdop-nrg, qdop-dmc4')
     parser.add_argument('--timestamp', '--date', dest='timestamp', default=None,
                         metavar='TIMESTAMP',
-                        help=('Zeitstempel/Datum. '
+                        help=('Zeitstempel/Datum (EBN/EBO mit TIF-Dateien: optional, aus TIFF-Header). '
                               'QDOP/EBN/EBO: YYYY-MM-DDthhmmss[cc]  '
-                              'EBN/EBO Datum: YYYY-MM-DD (bei TIF-Dateien optional, aus TIFF-Header)  '
+                              'EBN/EBO Datum: YYYY-MM-DD  '
                               'QDOP-DMC4: optional (MM-DD, YYYY-MM-DD oder voll); '
                               'fehlende Teile aus den Streifen-Dateinamen / Systemjahr'))
     parser.add_argument('--delete', dest='delete', default=None, choices=list(DELETE_MODES),

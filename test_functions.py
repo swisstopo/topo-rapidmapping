@@ -1271,6 +1271,43 @@ class TestApplyDateOverride(unittest.TestCase):
         self.assertEqual(configuration.generate_item_name(ts, ProductType.EBN), "ram-2000-01-01t08052300")
 
 
+class TestTifOhneDatumWirdUebersprungen(unittest.TestCase):
+    """TIF ohne TIFFTAG_DATETIME: kein Item mit heutigem Datum, sondern übersprungen
+    (CLAUDE.md, Timestamps)."""
+
+    def _run(self, header_text, date=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            in_dir = tmp / "in"
+            in_dir.mkdir()
+            tif = in_dir / "001_id111cL150157.tif"
+            tif.write_bytes(b"")
+            with patch.object(photo_processor, '_fast_tiff_to_gdalinfo_text', return_value=header_text), \
+                 patch.object(photo_processor, 'select_minimal_coverage_files', return_value=([tif], None)), \
+                 patch.object(photo_processor, 'convert_tif_to_jpg_with_exif', return_value=None) as conv:
+                result = photo_processor.process_individual_photos(
+                    input_dir=in_dir, output_dir=tmp / "out", product_config={},
+                    product_type=ProductType.EBN, stac_collection="x", geocat_id="x",
+                    hostname="x", environment="int", upload_enabled=False, debug=True, date=date)
+        return result, conv
+
+    def test_ohne_tifftag_datetime_uebersprungen(self):
+        result, conv = self._run("Driver: GTiff/GeoTIFF\nSize is 10, 10\n")
+        self.assertEqual(result['skipped_no_timestamp_count'], 1)
+        self.assertEqual(result['skipped_no_timestamp_names'], ["001_id111cL150157.tif"])
+        conv.assert_not_called()
+
+    def test_auch_mit_manuellem_datum_uebersprungen(self):
+        result, conv = self._run("Driver: GTiff/GeoTIFF\nSize is 10, 10\n", date="2000-01-01")
+        self.assertEqual(result['skipped_no_timestamp_count'], 1)
+        conv.assert_not_called()
+
+    def test_mit_tifftag_datetime_wird_konvertiert(self):
+        result, conv = self._run("Driver: GTiff/GeoTIFF\n  TIFFTAG_DATETIME=2025:07:10 08:00:28\n")
+        self.assertEqual(result['skipped_no_timestamp_count'], 0)
+        conv.assert_called_once()
+
+
 class TestPhotoDateInProcessor(unittest.TestCase):
 
     TIF_DATES = {"001_id111cL150157.tif": "2025:07:10 08:00:28",

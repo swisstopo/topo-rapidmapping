@@ -1755,16 +1755,18 @@ def process_individual_photos(
                         ms_part   = '00'
                     jpg_stem = f"{tif.stem}_{time_part}_{ms_part}"
 
-                    # Item-Namen direkt aus effective_ts berechnen (nicht aus EXIF)
+                    # Item-Namen direkt aus effective_ts berechnen (nicht aus EXIF).
+                    # Ohne lesbaren TIFFTAG_DATETIME gibt es keinen Zeitstempel:
+                    # die Datei wird später übersprungen (wie im JPEG-Modus).
+                    # Nie das aktuelle Datum einsetzen (siehe CLAUDE.md, Timestamps).
+                    timestamp = None
                     base_ts = effective_ts[:19] if effective_ts else None
                     if base_ts:
                         try:
                             dt = datetime.strptime(base_ts, "%Y:%m:%d %H:%M:%S")
                             timestamp = dt.strftime("%Y-%m-%dt%H%M%S").lower() + ms_part
                         except ValueError:
-                            timestamp = datetime.now().strftime("%Y-%m-%dt%H%M%S").lower() + ms_part
-                    else:
-                        timestamp = datetime.now().strftime("%Y-%m-%dt%H%M%S").lower() + ms_part
+                            timestamp = None
 
                     timestamp = apply_date_override(timestamp, date)
 
@@ -1773,13 +1775,14 @@ def process_individual_photos(
                         'is_tif':        True,
                         'jpg_stem':      jpg_stem,
                         'effective_ts':  effective_ts,
-                        'item_name':     generate_item_name(timestamp, product_type),
+                        'item_name':     generate_item_name(timestamp, product_type) if timestamp else None,
                         'gdalinfo_text': gdalinfo_cache.get(tif, ''),
                     })
 
                 logger.info(f" Plan: {len(work_items)} Datei(en)")
                 for w in work_items:
-                    logger.info(f"    {w['source_path'].name}  →  {w['jpg_stem']}.jpg  →  {w['item_name']}")
+                    target = w['item_name'] or "(kein Datum im TIFF-Header – wird übersprungen)"
+                    logger.info(f"    {w['source_path'].name}  →  {w['jpg_stem']}.jpg  →  {target}")
 
         if not is_tif_mode:
             # Standard-JPEG-Modus
@@ -1823,6 +1826,17 @@ def process_individual_photos(
                 logger.info("-" * 70)
 
             try:
+                # TIF ohne Datum im Header: überspringen, bevor etwas angelegt wird
+                if work['is_tif'] and not work['item_name']:
+                    logger.warning(
+                        f"{log_prefix}: ! Kein Aufnahmezeitpunkt im TIFF-Header (TIFFTAG_DATETIME) "
+                        f"— Bild wird NICHT in STAC importiert"
+                    )
+                    return {'source_path': source_path, 'original_filename': source_path.name,
+                            'error': 'no timestamp', 'skipped_no_timestamp': True,
+                            'photo_upload_success': False, 'thumbnail_upload_success': False,
+                            'lat': None, 'lon': None}
+
                 # Worker-Verzeichnis sofort anlegen — alle Dateien dieses Workers
                 # landen hier, vollständig isoliert von anderen Workers.
                 # (asset_name = item_name, bekannt für TIF-Modus aus work_items)

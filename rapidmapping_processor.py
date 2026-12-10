@@ -285,8 +285,8 @@ def resolve_dmc4_timestamp(input_dir, raw=None):
     Bestimmt den DMC4-Zeitstempel aus den Streifen-Dateinamen.
 
     raw (optional, bereits normalisiert):
-      - None            -> alles aus Dateinamen + Systemjahr
-      - 'MM-DD' / 'YYYY-MM-DD' -> Datum vorgegeben, Uhrzeit aus Dateinamen
+      - None            -> alles aus den Dateinamen (YYYYMMDD_Linie_hhmmss_...)
+      - 'YYYY-MM-DD' / 'MM-DD' -> nur Streifen dieses Tages, Uhrzeit aus Dateinamen
       - voller Zeitstempel     -> wird unverändert verwendet
 
     Returns:
@@ -377,8 +377,8 @@ def get_dmc4_timestamp(input_dir, raw_timestamp, interactive):
 
     if timestamp is None:
         logger.error(f"✗ Zeitstempel für DMC4 konnte nicht bestimmt werden: {info}")
-        logger.error("  Was tun: --timestamp angeben, z.B. --timestamp 2026-03-12 "
-                     "(Datum, Uhrzeit aus Dateinamen) oder --timestamp 2026-03-12t123400.")
+        logger.error("  Was tun: Dateinamen prüfen (YYYYMMDD_Linie_hhmmss_Frame_Sensorhead.tif) "
+                     "oder --timestamp vollständig angeben, z.B. --timestamp 2026-04-24t104614.")
         return None
     logger.info(f"✓ Zeitstempel (DMC4, automatisch): {timestamp}  ({info})")
     return timestamp
@@ -1112,7 +1112,7 @@ def main():
 
     DMC4: Zeitstempel kommt aus den Streifen-Dateinamen (--timestamp optional):
     python rapidmapping_processor.py --product qdop-dmc4 --input /data/dmc4
-    python rapidmapping_processor.py --product qdop-dmc4 --input /data/dmc4 --timestamp 2026-03-12
+    python rapidmapping_processor.py --product qdop-dmc4 --input /data/dmc4 --timestamp 2026-04-24
 
     Erweitert: STAC-Daten löschen (immer mit Anzeige + "yes" + "I agree"):
     python rapidmapping_processor.py --delete asset --target ram-2017-08-25t10092400-ebn-photo.jpg
@@ -1140,8 +1140,8 @@ def main():
                         help=('Zeitstempel/Datum (EBN/EBO: optional, aus TIFF-Header bzw. EXIF). '
                               'QDOP/EBN/EBO: YYYY-MM-DDthhmmss[cc]  '
                               'EBN/EBO Datum: YYYY-MM-DD  '
-                              'QDOP-DMC4: optional (MM-DD, YYYY-MM-DD oder voll); '
-                              'fehlende Teile aus den Streifen-Dateinamen / Systemjahr'))
+                              'QDOP-DMC4: optional (YYYY-MM-DD, MM-DD oder voll); '
+                              'sonst aus den Streifen-Dateinamen YYYYMMDD_Linie_hhmmss_...'))
     parser.add_argument('--delete', dest='delete', default=None, choices=list(DELETE_MODES),
                         help=('Erweitert: STAC-Daten löschen. asset = EIN Asset, '
                               'item = EIN Item inkl. Assets, date = ALLE Items eines Datums. '

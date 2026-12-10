@@ -40,7 +40,6 @@ from utilities import proxy_handler
 import main_multipart_upload_via_api
 import util_publish_stac_fsdi
 import rapidmapping_processor
-from datetime import date
 from utilities import util_stac_delete_ram
 
 
@@ -783,69 +782,71 @@ class TestKerberosTunnelPatch(unittest.TestCase):
 
 # ============================================================
 #  configuration.suggest_dmc4_timestamp  (Issue #24)
-#  DMC4-Zeitstempel aus den Streifen-Dateinamen: MMDD_hhmm_Linie_..._RGBN.tif
-#  (Jahr aus Systemzeit) bzw. Linie_hhmmss.tif (Datum muss angegeben werden).
+#  DMC4-Zeitstempel aus den Streifen-Dateinamen:
+#  YYYYMMDD_LinienNR_hhmmss_FrameNr_Sensorhead.tif
 # ============================================================
 class TestSuggestDmc4Timestamp(unittest.TestCase):
 
     FILES = [
-        "0312_1245_041_41216_RGBN.tif",
-        "0312_1234_052_41216_RGBN.tif",   # frühester Streifen (nicht die tiefste Liniennummer)
-        "0312_1240_001_41216_RGBN.tif",
+        "20260424_072_105256_275_41216.tif",
+        "20260424_073_104614_383_41216.tif",   # frühester Streifen (nicht die tiefste Liniennummer)
+        "20260424_071_105703_310_41216.tif",
     ]
-    TODAY = date(2026, 5, 1)
 
-    def test_fruehester_streifen_und_jahr_aus_systemzeit(self):
-        ts, info = configuration.suggest_dmc4_timestamp(self.FILES, today=self.TODAY)
-        self.assertEqual(ts, "2026-03-12t12340000")
-        self.assertIn("0312_1234_052_41216_RGBN.tif", info)
+    def test_fruehester_streifen_mit_jahr_aus_dateiname(self):
+        ts, info = configuration.suggest_dmc4_timestamp(self.FILES)
+        self.assertEqual(ts, "2026-04-24t10461400")
+        self.assertIn("20260424_073_104614_383_41216.tif", info)
 
     def test_ergebnis_ist_gueltiger_zeitstempel(self):
-        ts, _ = configuration.suggest_dmc4_timestamp(self.FILES, today=self.TODAY)
+        ts, _ = configuration.suggest_dmc4_timestamp(self.FILES)
         self.assertTrue(configuration.validate_timestamp(ts))
 
-    def test_flug_im_dezember_verarbeitung_im_januar_nimmt_vorjahr(self):
-        ts, _ = configuration.suggest_dmc4_timestamp(
-            ["1212_0900_001_41216_RGBN.tif"], today=date(2027, 1, 3))
-        self.assertEqual(ts, "2026-12-12t09000000")
+    def test_pfade_werden_akzeptiert(self):
+        ts, _ = configuration.suggest_dmc4_timestamp([Path("/data/dmc4") / f for f in self.FILES])
+        self.assertEqual(ts, "2026-04-24t10461400")
 
-    def test_explizites_jahr_hat_vorrang(self):
-        ts, _ = configuration.suggest_dmc4_timestamp(
-            self.FILES, date="2025-03-12", today=self.TODAY)
-        self.assertEqual(ts, "2025-03-12t12340000")
+    def test_mehrere_tage_ohne_datum_nimmt_fruehesten_tag(self):
+        files = self.FILES + ["20260423_001_235900_001_41216.tif"]
+        ts, _ = configuration.suggest_dmc4_timestamp(files)
+        self.assertEqual(ts, "2026-04-23t23590000")
+
+    def test_datum_yyyy_mm_dd_filtert_streifen_dieses_tages(self):
+        files = self.FILES + ["20260425_001_080000_001_41216.tif"]
+        ts, _ = configuration.suggest_dmc4_timestamp(files, date="2026-04-25")
+        self.assertEqual(ts, "2026-04-25t08000000")
 
     def test_datum_mm_dd_filtert_streifen_dieses_tages(self):
-        files = self.FILES + ["0313_0800_001_41216_RGBN.tif"]
-        ts, _ = configuration.suggest_dmc4_timestamp(files, date="03-13", today=self.TODAY)
-        self.assertEqual(ts, "2026-03-13t08000000")
+        files = self.FILES + ["20260425_001_080000_001_41216.tif"]
+        ts, _ = configuration.suggest_dmc4_timestamp(files, date="04-25")
+        self.assertEqual(ts, "2026-04-25t08000000")
 
     def test_datum_ohne_passende_streifen_gibt_none_mit_erklaerung(self):
-        ts, info = configuration.suggest_dmc4_timestamp(self.FILES, date="03-20", today=self.TODAY)
+        ts, info = configuration.suggest_dmc4_timestamp(self.FILES, date="2025-04-24")
         self.assertIsNone(ts)
-        self.assertIn("03-20", info)
+        self.assertIn("2025-04-24", info)
 
-    def test_format_linie_hhmmss_braucht_datum(self):
-        files = ["041_091636.tif", "042_091000.tif"]
-        ts, info = configuration.suggest_dmc4_timestamp(files, today=self.TODAY)
-        self.assertIsNone(ts)
-        self.assertIn("Datum", info)
-
-        ts, _ = configuration.suggest_dmc4_timestamp(files, date="2026-03-12", today=self.TODAY)
-        self.assertEqual(ts, "2026-03-12t09100000")  # früheste Uhrzeit, nicht tiefste Linie
+    def test_alte_formate_werden_nicht_mehr_erkannt(self):
+        for old in ("0312_1234_052_41216_RGBN.tif", "041_091636.tif"):
+            ts, info = configuration.suggest_dmc4_timestamp([old])
+            self.assertIsNone(ts, old)
+            self.assertIn("YYYYMMDD", info)
 
     def test_kein_passender_dateiname_gibt_none_kein_heutiges_datum(self):
-        ts, info = configuration.suggest_dmc4_timestamp(["foo.tif", "bar.tif"], today=self.TODAY)
+        ts, info = configuration.suggest_dmc4_timestamp(["foo.tif", "bar.tif"])
         self.assertIsNone(ts)
         self.assertIn("Zeitstempel", info)
 
-    def test_ungueltiges_datum_im_dateinamen_gibt_none(self):
-        ts, _ = configuration.suggest_dmc4_timestamp(["0231_1200_001_41216_RGBN.tif"], today=self.TODAY)
-        self.assertIsNone(ts)
+    def test_ungueltiges_datum_oder_zeit_im_dateinamen_gibt_none(self):
+        for bad in ("20260231_001_120000_001_41216.tif",    # 31. Februar
+                    "20260424_001_256000_001_41216.tif"):   # 25 Uhr
+            ts, _ = configuration.suggest_dmc4_timestamp([bad])
+            self.assertIsNone(ts, bad)
 
     def test_unlesbares_datum_argument_gibt_none(self):
-        ts, info = configuration.suggest_dmc4_timestamp(self.FILES, date="12.03.", today=self.TODAY)
+        ts, info = configuration.suggest_dmc4_timestamp(self.FILES, date="24.04.")
         self.assertIsNone(ts)
-        self.assertIn("MM-DD", info)
+        self.assertIn("YYYY-MM-DD", info)
 
 
 # ============================================================
@@ -859,20 +860,20 @@ class TestDmc4TimestampInProcessor(unittest.TestCase):
         os.chdir(self._tmp_root)
         self.input_dir = Path(self._tmp_root) / "dmc4"
         self.input_dir.mkdir()
-        for name in ("0312_1234_052_41216_RGBN.tif", "0312_1240_001_41216_RGBN.tif"):
+        for name in ("20260424_073_104614_383_41216.tif", "20260424_072_105256_275_41216.tif"):
             (self.input_dir / name).write_bytes(b"")
 
     def tearDown(self):
         os.chdir(self._orig_cwd)
         shutil.rmtree(self._tmp_root, ignore_errors=True)
 
-    def test_cli_ohne_timestamp_nimmt_zeit_aus_dateinamen(self):
+    def test_cli_ohne_timestamp_nimmt_zeitstempel_aus_dateinamen(self):
         ts = rapidmapping_processor.get_dmc4_timestamp(self.input_dir, None, interactive=False)
-        self.assertRegex(ts, r"^\d{4}-03-12t12340000$")
+        self.assertEqual(ts, "2026-04-24t10461400")
 
     def test_cli_mit_datum_ergaenzt_uhrzeit_aus_dateinamen(self):
-        ts = rapidmapping_processor.get_dmc4_timestamp(self.input_dir, "2025-03-12", interactive=False)
-        self.assertEqual(ts, "2025-03-12t12340000")
+        ts = rapidmapping_processor.get_dmc4_timestamp(self.input_dir, "2026-04-24", interactive=False)
+        self.assertEqual(ts, "2026-04-24t10461400")
 
     def test_cli_voller_zeitstempel_wird_unveraendert_verwendet(self):
         ts = rapidmapping_processor.get_dmc4_timestamp(
@@ -882,7 +883,7 @@ class TestDmc4TimestampInProcessor(unittest.TestCase):
     def test_cli_ohne_passende_dateinamen_gibt_none_ohne_nachfrage(self):
         empty = Path(self._tmp_root) / "other"
         empty.mkdir()
-        (empty / "irgendwas.tif").write_bytes(b"")
+        (empty / "0312_1234_052_41216_RGBN.tif").write_bytes(b"")   # altes Format
         with patch("builtins.input", side_effect=AssertionError("CLI darf nicht nachfragen")):
             ts = rapidmapping_processor.get_dmc4_timestamp(empty, None, interactive=False)
         self.assertIsNone(ts)
@@ -890,7 +891,7 @@ class TestDmc4TimestampInProcessor(unittest.TestCase):
     def test_dialog_enter_uebernimmt_vorschlag(self):
         with patch("builtins.input", return_value=""):
             ts = rapidmapping_processor.get_dmc4_timestamp(self.input_dir, None, interactive=True)
-        self.assertRegex(ts, r"^\d{4}-03-12t12340000$")
+        self.assertEqual(ts, "2026-04-24t10461400")
 
     def test_dialog_eingabe_ueberschreibt_vorschlag(self):
         with patch("builtins.input", return_value="2024-07-15t143000"):
@@ -907,7 +908,7 @@ class TestDmc4TimestampInProcessor(unittest.TestCase):
 
         self.assertEqual(exit_code, 0)
         used_timestamp = mock_wf.call_args[0][1]
-        self.assertRegex(used_timestamp, r"^\d{4}-03-12t12340000$")
+        self.assertEqual(used_timestamp, "2026-04-24t10461400")
 
 
 # ============================================================

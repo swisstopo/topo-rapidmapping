@@ -42,7 +42,7 @@ dein-branch  →  int  →  main
    ```bash
    python -m unittest test_functions -v
    ```
-   (aktuell 108 Tests: Konfiguration, DMC4-Zeitstempel aus Dateinamen, STAC-Löschfunktion (Ziele, Bestätigungen, bereits gelöschte Assets), Foto-/Mosaik-/GDAL-Verarbeitung, KML/STAC-Abfragen, Secrets-Prompt, Multipart-Upload-Part-Grösse — siehe `test_functions.py`)
+   (Testsuite: Konfiguration, DMC4-Zeitstempel aus Dateinamen, STAC-Löschfunktion (Ziele, Bestätigungen, bereits gelöschte Assets), Foto-/Mosaik-/GDAL-Verarbeitung, KML/STAC-Abfragen, Secrets-Prompt, Multipart-Upload-Part-Grösse — siehe `test_functions.py`)
 4. Sind die Tests grün und stimmt das Ergebnis, Pull Request von `int` → `main` öffnen und mit regulärem **Merge Commit** mergen.
 5. Nach dem Merge Commit `int` → `main`: zusätzlich ein neues Release erstellen (Tag + Release Notes auf GitHub), damit die neue Version für Nutzer:innen sichtbar und die `.exe` unter `dist/` nachvollziehbar einer Version zugeordnet ist — siehe [Version History](#version-history) für die aktuelle Versionsnummer.
 
@@ -491,16 +491,16 @@ Asset: ram-2024-07-15t23595900-ebn.txt
 - **Verzeichnis mit einem oder mehreren 4-Band TIF-Streifen**
 - **Kein CRS zugewiesen** — Daten liegen in EPSG:2056 (LV95), werden automatisch zugewiesen
 - **Bandstruktur**: Band 1 = Rot, Band 2 = Grün, Band 3 = Blau, Band 4 = Nahinfrarot
-- **Dateinamen der Streifen** (für den automatischen Zeitstempel): `MMDD_hhmm_Linie_..._RGBN.tif`, z.B. `0312_1234_052_41216_RGBN.tif` (12. März, 12:34 Uhr, Linie 052)
+- **Dateinamen der Streifen** (für den automatischen Zeitstempel): `YYYYMMDD_LinienNR_hhmmss_FrameNr_Sensorhead.tif`, z.B. `20260424_073_104614_383_41216.tif` (24. April 2026, 10:46:14 Uhr, Linie 073). FrameNr und Sensorhead werden nicht ausgewertet
 
 #### Zeitstempel (automatisch aus den Dateinamen)
 Der Zeitstempel muss nicht mehr von Hand eingetippt werden:
 
-- Verwendet wird der **früheste Streifen** (erster Frame der Serie). Fehlen Sekunden im Dateinamen, sind Sekunden und Hundertstel `00` (z.B. `0312_1234_...` → `2026-03-12t12340000`).
-- Das **Jahr** steht nicht im Dateinamen und kommt aus der **Systemzeit**. Läge das Datum damit in der Zukunft (Flug im Dezember, Verarbeitung im Januar), wird automatisch das Vorjahr verwendet. Soll es anders sein, das Jahr mit `--timestamp YYYY-MM-DD` angeben.
-- **CLI:** `--timestamp` ist bei `qdop-dmc4` **optional** und läuft ohne Rückfrage durch. Das verwendete Ergebnis und seine Herkunft stehen im Log. Möglich sind: weglassen, `MM-DD` oder `YYYY-MM-DD` (Uhrzeit aus den Dateinamen) oder der volle Zeitstempel `YYYY-MM-DDthhmmss[cc]` (wird unverändert verwendet).
+- Verwendet wird der **früheste Streifen** (frühestes Datum und früheste Uhrzeit, nicht die tiefste Liniennummer). Die Hundertstel sind `00` (z.B. `20260424_073_104614_...` → `2026-04-24t10461400`).
+- Datum inkl. Jahr und Uhrzeit inkl. Sekunden stehen vollständig im Dateinamen, die Systemzeit wird nicht verwendet.
+- **CLI:** `--timestamp` ist bei `qdop-dmc4` **optional** und läuft ohne Rückfrage durch. Das verwendete Ergebnis und seine Herkunft stehen im Log. Möglich sind: weglassen, `YYYY-MM-DD` oder `MM-DD` (nur Streifen dieses Tages, z.B. wenn der Ordner mehrere Flugtage enthält) oder der volle Zeitstempel `YYYY-MM-DDthhmmss[cc]` (wird unverändert verwendet).
 - **Dialog:** der Zeitstempel wird als **Vorschlag** angezeigt (Enter = übernehmen, oder eigenen Wert eingeben). Danach wird (bei aktivem Upload) angezeigt, ob für **denselben Tag bereits Items** auf STAC existieren, damit ein mögliches Duplikat vor der Verarbeitung auffällt.
-- Alternatives Dateinamen-Format `Linie_hhmmss.tif` (z.B. `041_091636.tif`) enthält kein Datum: dann muss das Datum angegeben werden (`--timestamp YYYY-MM-DD`).
+- Ältere Namensformate (`MMDD_hhmm_..._RGBN.tif`, `Linie_hhmmss.tif`) werden nicht mehr erkannt. Für solche Daten den vollen Zeitstempel angeben (`--timestamp YYYY-MM-DDthhmmss`).
 - Passt **kein** Dateiname, wird **nie** das heutige Datum eingesetzt. Stattdessen bricht das Tool mit einer Anleitung ab (bzw. fragt im Dialog nach dem vollständigen Zeitstempel).
 - Die GUI (`0_GUI_rapidmapping_STACimport.py`) verlangt den Zeitstempel weiterhin.
 
@@ -1000,10 +1000,10 @@ python rapidmapping_processor.py --product ebn --input /data --timestamp 2025-09
 python rapidmapping_processor.py --product ebn --input /data --timestamp 2025-09-03 --upload=False --debug
 
 # QDOP-DMC4 (4-Kanal Bildstreifen → erzeugt RGB + NRG)
-# Zeitstempel aus den Dateinamen (Jahr aus Systemzeit), kein --timestamp nötig
+# Zeitstempel aus den Dateinamen (YYYYMMDD_Linie_hhmmss_...), kein --timestamp nötig
 python rapidmapping_processor.py --product qdop-dmc4 --input /data/dmc4
-# Datum vorgeben (z.B. anderes Jahr), Uhrzeit aus den Dateinamen
-python rapidmapping_processor.py --product qdop-dmc4 --input /data/dmc4 --timestamp 2026-03-12
+# Nur Streifen eines Tages (Ordner mit mehreren Flugtagen), Uhrzeit aus den Dateinamen
+python rapidmapping_processor.py --product qdop-dmc4 --input /data/dmc4 --timestamp 2026-04-24
 # Zeitstempel komplett von Hand
 python rapidmapping_processor.py --product qdop-dmc4 --input /data/dmc4 --timestamp 2024-07-15t143000
 
@@ -1031,7 +1031,7 @@ python rapidmapping_processor.py --secrets-dir C:\oed\temp\rm\secrets --product 
 |-----------|-------|--------------|
 | `--product` | `ebn`, `ebo`, `qdop-rgb`, `qdop-nrg`, `qdop-dmc4` | Produkttyp |
 | `--input` | Pfad | Quellverzeichnis mit Eingabedaten |
-| `--timestamp` | `YYYY-MM-DD` oder `YYYY-MM-DDthhmmss[cc]` | Datum/Zeitstempel. Bei `qdop-dmc4` optional: weglassen, `MM-DD`, `YYYY-MM-DD` oder voll (fehlende Teile aus den Streifen-Dateinamen bzw. dem Systemjahr) |
+| `--timestamp` | `YYYY-MM-DD` oder `YYYY-MM-DDthhmmss[cc]` | Datum/Zeitstempel. Bei `qdop-dmc4` optional: weglassen (aus den Streifen-Dateinamen), `YYYY-MM-DD`/`MM-DD` (nur Streifen dieses Tages) oder voll |
 | `--delete` | `asset`, `item`, `date` | Erweitert: STAC-Daten löschen (EIN Asset / EIN Item inkl. Assets / ALLE Items eines Datums). Braucht `--target`, nicht kombinierbar mit `--product`/`--input`/`--timestamp` |
 | `--target` | Asset-Name, Item oder Datum | Ziel für `--delete`, z.B. `ram-2017-08-25t10092400-ebn-photo.jpg`, `2017-08-25t10092400` oder `2024-07-15` |
 | `--proxy` | `auto`, `direct`, `system`, Proxy-Name | Netzwerk-Modus. Wenn weggelassen: `auto` im CLI-Modus, interaktive Auswahl im Dialog-Modus |
@@ -1244,8 +1244,8 @@ MIT
 
 ## Version History
 
-### Unreleased (Branch `feature/dmc4-timestamp-and-delete`)
-- **QDOP-DMC4: Zeitstempel aus den Streifen-Dateinamen (Issue #24)**: `--timestamp` ist bei `qdop-dmc4` optional. Uhrzeit (und Monat/Tag) kommen aus dem frühesten Streifen (`MMDD_hhmm_Linie_..._RGBN.tif`), das Jahr aus der Systemzeit (bei Zukunftsdatum Vorjahr). Im Dialog wird der Zeitstempel als Vorschlag angezeigt und es werden bereits vorhandene Items desselben Tages aufgelistet. Neue Funktion `configuration.suggest_dmc4_timestamp()`. Ohne passenden Dateinamen wird nie das heutige Datum eingesetzt
+### Unreleased
+- **QDOP-DMC4: Zeitstempel aus den Streifen-Dateinamen (Issue #24)**: `--timestamp` ist bei `qdop-dmc4` optional. Datum und Uhrzeit kommen aus dem frühesten Streifen. Nachbesserung: echtes Namensformat `YYYYMMDD_LinienNR_hhmmss_FrameNr_Sensorhead.tif` (Jahr und Sekunden aus dem Dateinamen, keine Systemzeit mehr); die früheren Formate `MMDD_hhmm_..._RGBN.tif` und `Linie_hhmmss.tif` werden nicht mehr erkannt. Im Dialog wird der Zeitstempel als Vorschlag angezeigt und es werden bereits vorhandene Items desselben Tages aufgelistet. Neue Funktion `configuration.suggest_dmc4_timestamp()`. Ohne passenden Dateinamen wird nie das heutige Datum eingesetzt
 - **STAC-Daten löschen in der EXE (Issue #30)**: Neue Optionen `--delete asset|item|date` und `--target`, im Dialog als Startfrage "Erweitert: STAC-Daten LÖSCHEN". Immer mit Anzeige und zwei Bestätigungen (`yes`, `I agree`). Die Logik in `utilities/util_stac_delete_ram.py` ist jetzt aus `rapidmapping_processor.py` importierbar (Imports repariert, URLs aus `configuration.py`), Ausgaben gehen ins Logging und damit in die Log-Datei. Ein Asset, das STAC mit 404 meldet (bereits gelöscht), blockiert das Löschen des Items nicht mehr
 - **README**: DeepWiki-Badge repariert (neue Bild-URL), Projektstruktur und Installations-Nummerierung aktualisiert
 - **EBN/EBO: Datum aus den Bildern (Issue #36)**: `--timestamp` ist bei `ebn`/`ebo` optional, für TIF (DMC-4-Thumbnails, `TIFFTAG_DATETIME`) und JPEG (EXIF). Neue Funktion `photo_processor.suggest_photo_date()`; bei mehreren Tagen oder ohne Datum Abbruch mit Erklärung, nie das heutige Datum. Im Dialog als Vorschlag. Das gewählte (auch manuell geänderte) Datum gilt jetzt auch für die Item- und Asset-Namen der Bilder (`photo_processor.apply_date_override()`), die Uhrzeit bleibt aus den Bildern. Vorher bekamen die Bilder das Datum aus den Dateien und das Overview-Item das angegebene Datum: KML/CSV fanden dann keine Items und der Upload der TXT schlug fehl (404)

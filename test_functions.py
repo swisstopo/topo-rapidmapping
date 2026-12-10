@@ -843,6 +843,23 @@ class TestSuggestDmc4Timestamp(unittest.TestCase):
             ts, _ = configuration.suggest_dmc4_timestamp([bad])
             self.assertIsNone(ts, bad)
 
+    def test_sensorhead_mit_6_ziffern_wird_erkannt(self):
+        ts, _ = configuration.suggest_dmc4_timestamp(["20260424_073_104614_383_412160.tif"])
+        self.assertEqual(ts, "2026-04-24t10461400")
+
+    def test_falsche_stellenzahl_wird_nicht_erkannt(self):
+        for bad in ("20260424_73_104614_383_41216.tif",      # Linie 2-stellig
+                    "20260424_0073_104614_383_41216.tif",    # Linie 4-stellig
+                    "20260424_073_104614_38_41216.tif",      # Frame 2-stellig
+                    "20260424_073_104614_3830_41216.tif",    # Frame 4-stellig
+                    "20260424_073_104614_383_4121.tif",      # Sensorhead 4-stellig
+                    "20260424_073_104614_383_4121600.tif",   # Sensorhead 7-stellig
+                    "20260424_073_104614.tif",               # Frame + Sensorhead fehlen
+                    "20260424_073_104614_383_41216_RGB.tif"):  # Zusatz am Ende
+            ts, info = configuration.suggest_dmc4_timestamp([bad])
+            self.assertIsNone(ts, bad)
+            self.assertIn("3-stellig", info)
+
     def test_unlesbares_datum_argument_gibt_none(self):
         ts, info = configuration.suggest_dmc4_timestamp(self.FILES, date="24.04.")
         self.assertIsNone(ts)

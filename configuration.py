@@ -186,9 +186,12 @@ def validate_timestamp(timestamp: str) -> bool:
 # DMC4-Streifen: Zeitpunkt steht im Dateinamen (siehe suggest_dmc4_timestamp)
 #   Format: YYYYMMDD_LinienNR_hhmmss_FrameNr_Sensorhead.tif
 #   z.B.    20260424_073_104614_383_41216.tif  (24.04.2026, 10:46:14, Linie 073)
-#   FrameNr und Sensorhead werden ignoriert.
-_DMC4_NAME = re.compile(r'^(\d{4})(\d{2})(\d{2})_\d+_(\d{2})(\d{2})(\d{2})(?:_.*)?$')
-_DMC4_NAME_EXAMPLE = "YYYYMMDD_Linie_hhmmss_Frame_Sensorhead.tif, z.B. 20260424_073_104614_383_41216.tif"
+#   LinienNR und FrameNr immer 3 Ziffern, Sensorhead 5 oder 6 Ziffern
+#   (Flugdienst: 6; die Beispiele im Ticket #24 haben 5). Andere Namen passen nicht.
+#   FrameNr und Sensorhead werden nicht ausgewertet.
+_DMC4_NAME = re.compile(r'^(\d{4})(\d{2})(\d{2})_\d{3}_(\d{2})(\d{2})(\d{2})_\d{3}_\d{5,6}$')
+_DMC4_NAME_EXAMPLE = ("YYYYMMDD_Linie_hhmmss_Frame_Sensorhead.tif mit 3-stelliger Linie und Frame, "
+                      "5-6-stelligem Sensorhead, z.B. 20260424_073_104614_383_41216.tif")
 
 
 def suggest_dmc4_timestamp(tif_files, date: str = None):

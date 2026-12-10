@@ -37,8 +37,8 @@ utilities/                  only for clearly reusable technical functions
 - **STAC naming**: item ID `ram-YYYY-MM-DDthhmmsscc`, asset suffix preserved (e.g. `-ebn-photo.jpg`). STAC IDs are an external interface; do not change them as part of an unrelated refactor.
 - **DMC4**: bands 1-4 = R/G/B/NIR; RGB = 1,2,3; NRG = 4,1,2. Workflow: strips → RGB/NRG → VRT mosaic → COG → thumbnail → STAC. Do not introduce an extra processing layer.
 - **Geodata**: never silently change CRS, EPSG, geotransform, pixel size, band data, or nodata. EPSG:2056 (LV95) applies to DMC4 input even when the file has no CRS.
-- **COG**: use `rasterio.shutil.copy(..., driver="COG")` instead of `gdal_translate`, for PyInstaller compatibility.
-- **Timestamps**: never replace a missing acquisition timestamp with the current date.
+- **COG**: keep it as the code does it. QDOP RGB/NRG conversion uses `rasterio.shutil.copy(..., driver="COG")` (`utilities/mosaic_processor.py`). The DMC4 workflow uses `gdal_translate -of COG` (and `gdalbuildvrt`) as a subprocess, which needs GDAL on the PATH (OSGeo4W shell). Do not switch one to the other without reason.
+- **Timestamps**: all times are UTC (names, STAC `datetime`, `--timestamp`, input filenames/EXIF/TIFF header); no timezone conversion. Never replace a missing acquisition timestamp with the current date.
 - **Credentials**: never commit, log, or include in error messages. Treat accidental exposure as a security incident, not just something to delete from the working tree.
 
 ## Errors and logging

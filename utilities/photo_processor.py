@@ -1505,6 +1505,94 @@ def process_single_photo(
         return None
 
 
+def _photo_dates(input_dir: Path) -> Tuple[List[Optional[str]], str]:
+    """
+    Liest das Aufnahmedatum ('YYYY-MM-DD' oder None) jeder Datei, mit derselben
+    Dateiauswahl und Quelle wie process_individual_photos:
+      - TIF vorhanden (DMC-4-Thumbnails): TIFFTAG_DATETIME aus dem TIFF-Header
+      - sonst JPEG: EXIF DateTimeOriginal, Fallback Zeitstempel im Dateinamen
+
+    Returns:
+        (Liste der Daten pro Datei, Quelle als Text)
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    tif_files = sorted(p for p in Path(input_dir).iterdir()
+                       if p.is_file() and p.suffix.lower() in {'.tif', '.tiff'})
+    if tif_files:
+        def _read_tif(tif: Path) -> Optional[str]:
+            dt = _parse_tifftag_datetime(_fast_tiff_to_gdalinfo_text(tif))
+            return dt[:10].replace(':', '-') if dt else None   # "2025:07:10 08:00:28" -> "2025-07-10"
+        with ThreadPoolExecutor(max_workers=16) as executor:
+            return list(executor.map(_read_tif, tif_files)), "TIFF-Header"
+
+    try:
+        jpg_files = get_jpg_files(Path(input_dir), recursive=False)
+    except ValueError:
+        return [], "EXIF"
+
+    def _read_jpg(jpg: Path) -> Optional[str]:
+        _, _, exif_ts = extract_exif_data(jpg)
+        ts = parse_exif_timestamp(exif_ts, jpg.name)    # 'YYYY-MM-DDthhmmsscc' oder None
+        return ts[:10] if ts else None
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        return list(executor.map(_read_jpg, jpg_files)), "EXIF"
+
+
+def suggest_photo_date(input_dir: Path) -> Tuple[Optional[str], str]:
+    """
+    Schlägt das Aufnahmedatum für EBN/EBO aus den Bildern vor, damit
+    --timestamp entfallen kann (Issue #36). Gilt für TIF (DMC-4-Thumbnails,
+    TIFFTAG_DATETIME) und JPEG (EXIF). Ordnername, Änderungsdatum oder das
+    heutige Datum werden NIE verwendet.
+
+    Es werden alle Dateien gelesen, damit mehrere Tage im Ordner erkannt werden.
+
+    Returns:
+        (date, info): date = 'YYYY-MM-DD' oder None.
+        None, wenn keine Bilder, kein Datum lesbar oder mehrere Tage gefunden
+        wurden; info erklärt dann den Grund.
+    """
+    from collections import Counter
+
+    dates, source = _photo_dates(input_dir)
+    if not dates:
+        return None, "Keine Bilder (TIF oder JPEG) im Input-Verzeichnis."
+
+    counts = Counter(d for d in dates if d)
+    missing = dates.count(None)
+
+    if not counts:
+        return None, f"In keinem der {len(dates)} Bilder steht ein Aufnahmedatum ({source} fehlt)."
+    if len(counts) > 1:
+        found = ", ".join(f"{d} ({n} Bilder)" for d, n in sorted(counts.items()))
+        return None, f"Die Bilder stammen von mehreren Tagen: {found}."
+
+    date = next(iter(counts))
+    info = f"aus {source} ({counts[date]} Bilder"
+    if missing:
+        info += f", {missing} ohne Datum"
+    info += ")"
+    return date, info
+
+
+def apply_date_override(timestamp: Optional[str], date: Optional[str]) -> Optional[str]:
+    """
+    Setzt im Item-Zeitstempel 'YYYY-MM-DDthhmmsscc' das Datum auf `date`
+    ('YYYY-MM-DD'). Uhrzeit und Hundertstel bleiben aus der Datei.
+    Ohne `date` oder ohne Zeitstempel bleibt alles unverändert.
+
+    Damit erhalten Item- und Asset-Namen (und damit das STAC-datetime) das
+    gewählte Datum, das auch das KML-/CSV-Overview-Item verwendet.
+
+        >>> apply_date_override("2025-07-10t08052300", "2000-01-01")
+        '2000-01-01t08052300'
+    """
+    if not timestamp or not date:
+        return timestamp
+    return date + timestamp[10:]
+
+
 def process_individual_photos(
     input_dir: Path,
     output_dir: Path,
@@ -1516,6 +1604,7 @@ def process_individual_photos(
     environment: str,
     upload_enabled: bool = True,
     debug: bool = False,
+    date: Optional[str] = None,
 ) -> Optional[Dict]:
     """
     Verarbeitet alle Photos in einem Verzeichnis.
@@ -1523,6 +1612,9 @@ def process_individual_photos(
     Args:
         debug: True → sequentielle Verarbeitung mit vollem Logging (für Debugging).
                False → parallele Konvertierung + Upload (Produktion, Standard).
+        date:  'YYYY-MM-DD' (gewähltes Aufnahmedatum). Wird für die Item- und
+               Asset-Namen aller Bilder verwendet; die Uhrzeit kommt aus den
+               Dateien (Issue #36). None = Datum aus den Dateien.
 
     NEU v2.3: Parallele Verarbeitung via ThreadPoolExecutor wenn debug=False.
     """
@@ -1547,6 +1639,9 @@ def process_individual_photos(
         # ====================================================================
         is_tif_mode = False
         work_items: List[Dict] = []
+
+        if date:
+            logger.info(f" Datum für Item- und Asset-Namen: {date} (Uhrzeit aus den Dateien)")
 
         if product_type in [ProductType.EBN, ProductType.EBO]:
             logger.info(" Lese Verzeichnis...")
@@ -1660,29 +1755,34 @@ def process_individual_photos(
                         ms_part   = '00'
                     jpg_stem = f"{tif.stem}_{time_part}_{ms_part}"
 
-                    # Item-Namen direkt aus effective_ts berechnen (nicht aus EXIF)
+                    # Item-Namen direkt aus effective_ts berechnen (nicht aus EXIF).
+                    # Ohne lesbaren TIFFTAG_DATETIME gibt es keinen Zeitstempel:
+                    # die Datei wird später übersprungen (wie im JPEG-Modus).
+                    # Nie das aktuelle Datum einsetzen (siehe CLAUDE.md, Timestamps).
+                    timestamp = None
                     base_ts = effective_ts[:19] if effective_ts else None
                     if base_ts:
                         try:
                             dt = datetime.strptime(base_ts, "%Y:%m:%d %H:%M:%S")
                             timestamp = dt.strftime("%Y-%m-%dt%H%M%S").lower() + ms_part
                         except ValueError:
-                            timestamp = datetime.now().strftime("%Y-%m-%dt%H%M%S").lower() + ms_part
-                    else:
-                        timestamp = datetime.now().strftime("%Y-%m-%dt%H%M%S").lower() + ms_part
+                            timestamp = None
+
+                    timestamp = apply_date_override(timestamp, date)
 
                     work_items.append({
                         'source_path':   tif,
                         'is_tif':        True,
                         'jpg_stem':      jpg_stem,
                         'effective_ts':  effective_ts,
-                        'item_name':     generate_item_name(timestamp, product_type),
+                        'item_name':     generate_item_name(timestamp, product_type) if timestamp else None,
                         'gdalinfo_text': gdalinfo_cache.get(tif, ''),
                     })
 
                 logger.info(f" Plan: {len(work_items)} Datei(en)")
                 for w in work_items:
-                    logger.info(f"    {w['source_path'].name}  →  {w['jpg_stem']}.jpg  →  {w['item_name']}")
+                    target = w['item_name'] or "(kein Datum im TIFF-Header – wird übersprungen)"
+                    logger.info(f"    {w['source_path'].name}  →  {w['jpg_stem']}.jpg  →  {target}")
 
         if not is_tif_mode:
             # Standard-JPEG-Modus
@@ -1726,6 +1826,17 @@ def process_individual_photos(
                 logger.info("-" * 70)
 
             try:
+                # TIF ohne Datum im Header: überspringen, bevor etwas angelegt wird
+                if work['is_tif'] and not work['item_name']:
+                    logger.warning(
+                        f"{log_prefix}: ! Kein Aufnahmezeitpunkt im TIFF-Header (TIFFTAG_DATETIME) "
+                        f"— Bild wird NICHT in STAC importiert"
+                    )
+                    return {'source_path': source_path, 'original_filename': source_path.name,
+                            'error': 'no timestamp', 'skipped_no_timestamp': True,
+                            'photo_upload_success': False, 'thumbnail_upload_success': False,
+                            'lat': None, 'lon': None}
+
                 # Worker-Verzeichnis sofort anlegen — alle Dateien dieses Workers
                 # landen hier, vollständig isoliert von anderen Workers.
                 # (asset_name = item_name, bekannt für TIF-Modus aus work_items)
@@ -1783,6 +1894,7 @@ def process_individual_photos(
                                 'error': 'no timestamp', 'skipped_no_timestamp': True,
                                 'photo_upload_success': False, 'thumbnail_upload_success': False,
                                 'lat': lat, 'lon': lon}
+                    timestamp  = apply_date_override(timestamp, date)
                     item_name  = generate_item_name(timestamp, product_type)
                     asset_name = f"{item_name}-{get_product_config(product_type)['suffix']}"
 

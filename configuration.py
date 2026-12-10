@@ -184,105 +184,80 @@ def validate_timestamp(timestamp: str) -> bool:
 
 
 # DMC4-Streifen: Zeitpunkt steht im Dateinamen (siehe suggest_dmc4_timestamp)
-#   Format A: MMDD_hhmm_Linie_..._RGBN.tif   z.B. 0312_1234_052_41216_RGBN.tif
-#   Format B: Linie_hhmmss.tif               z.B. 041_091636.tif (ohne Datum)
-_DMC4_NAME_MMDD_HHMM = re.compile(r'^(\d{2})(\d{2})_(\d{2})(\d{2})_')
-_DMC4_NAME_LINE_HHMMSS = re.compile(r'^\d{3}_(\d{2})(\d{2})(\d{2})(?:_.*)?$')
+#   Format: YYYYMMDD_LinienNR_hhmmss_FrameNr_Sensorhead.tif
+#   z.B.    20260424_073_104614_383_41216.tif  (24.04.2026, 10:46:14, Linie 073)
+#   FrameNr und Sensorhead werden ignoriert.
+_DMC4_NAME = re.compile(r'^(\d{4})(\d{2})(\d{2})_\d+_(\d{2})(\d{2})(\d{2})(?:_.*)?$')
+_DMC4_NAME_EXAMPLE = "YYYYMMDD_Linie_hhmmss_Frame_Sensorhead.tif, z.B. 20260424_073_104614_383_41216.tif"
 
 
-def suggest_dmc4_timestamp(tif_files, date: str = None, today=None):
+def suggest_dmc4_timestamp(tif_files, date: str = None):
     """
     Schlägt den Zeitstempel für DMC4-Streifen aus deren Dateinamen vor.
 
-    Verwendet wird der früheste Streifen (= erster Frame der Serie).
-    Sekunden und Hundertstel sind "00", wenn sie im Dateinamen fehlen.
-    Das Jahr steht nicht im Dateinamen: es kommt aus `date` (falls als
-    YYYY-MM-DD angegeben), sonst aus der Systemzeit. Läge das Datum damit in
-    der Zukunft (z.B. Flug im Dezember, Verarbeitung im Januar), wird das
-    Vorjahr verwendet.
+    Dateinamen-Format: YYYYMMDD_LinienNR_hhmmss_FrameNr_Sensorhead.tif
+    Verwendet wird der früheste Streifen (früheste Datum + Uhrzeit, nicht die
+    tiefste Liniennummer). Die Hundertstel sind immer "00".
 
     Ein fehlender Zeitpunkt wird NIE durch das heutige Datum ersetzt: passt
     kein Dateiname, wird None zurückgegeben.
 
     Args:
         tif_files: Liste von Pfaden/Dateinamen der Streifen
-        date (str, optional): 'MM-DD' oder 'YYYY-MM-DD'. Pflicht, wenn die
-            Dateinamen kein Datum enthalten (Format B).
-        today (datetime.date, optional): nur für Tests, sonst heutiges Datum
+        date (str, optional): 'YYYY-MM-DD' oder 'MM-DD'. Nur Streifen dieses
+            Tages werden berücksichtigt (z.B. wenn der Ordner mehrere Tage enthält).
 
     Returns:
         tuple: (timestamp, info). timestamp = 'YYYY-MM-DDthhmmsscc' oder None;
                info = verständliche Erklärung (Herkunft bzw. Fehlergrund).
 
     Examples:
-        >>> suggest_dmc4_timestamp(["0312_1234_052_41216_RGBN.tif"], today=date(2026, 5, 1))[0]
-        '2026-03-12t12340000'
+        >>> suggest_dmc4_timestamp(["20260424_073_104614_383_41216.tif"])[0]
+        '2026-04-24t10461400'
     """
-    from datetime import date as _date
+    from datetime import datetime as _datetime
     from pathlib import Path as _Path
-
-    today = today or _date.today()
 
     # Optional vorgegebenes Datum zerlegen
     given_year = given_month = given_day = None
     if date:
         m = re.match(r'^(?:(\d{4})-)?(\d{2})-(\d{2})$', date.strip())
         if not m:
-            return None, (f"Datum '{date}' nicht lesbar. Erlaubt: MM-DD oder YYYY-MM-DD "
-                          f"(z.B. 03-12 oder 2026-03-12).")
+            return None, (f"Datum '{date}' nicht lesbar. Erlaubt: YYYY-MM-DD oder MM-DD "
+                          f"(z.B. 2026-04-24 oder 04-24).")
         given_year = int(m.group(1)) if m.group(1) else None
         given_month, given_day = int(m.group(2)), int(m.group(3))
 
-    # Dateinamen zerlegen: (month|None, day|None, hhmmss, Dateiname)
+    # Dateinamen zerlegen: (datetime, Dateiname). Ungültige Werte zählen als "passt nicht".
     parsed = []
     for f in tif_files:
-        stem = _Path(f).stem
-        a = _DMC4_NAME_MMDD_HHMM.match(stem)
-        b = _DMC4_NAME_LINE_HHMMSS.match(stem)
-        if a:
-            parsed.append((int(a.group(1)), int(a.group(2)), a.group(3) + a.group(4) + "00", _Path(f).name))
-        elif b:
-            parsed.append((None, None, b.group(1) + b.group(2) + b.group(3), _Path(f).name))
+        m = _DMC4_NAME.match(_Path(f).stem)
+        if not m:
+            continue
+        try:
+            dt = _datetime.strptime("".join(m.groups()), "%Y%m%d%H%M%S")
+        except ValueError:
+            continue
+        parsed.append((dt, _Path(f).name))
 
     if not parsed:
-        return None, ("Kein Dateiname im erwarteten Format gefunden "
-                      "(erwartet: MMDD_hhmm_Linie_..._RGBN.tif, z.B. 0312_1234_052_41216_RGBN.tif). "
-                      "Bitte den Zeitstempel vollständig angeben (YYYY-MM-DDthhmmss).")
+        return None, (f"Kein Dateiname im erwarteten Format gefunden (erwartet: {_DMC4_NAME_EXAMPLE}). "
+                      f"Bitte den Zeitstempel vollständig angeben (YYYY-MM-DDthhmmss).")
 
     if given_month is not None:
-        # Datum vorgegeben: nur Streifen dieses Tages (oder ohne Datum im Namen)
         candidates = [p for p in parsed
-                      if p[0] is None or (p[0], p[1]) == (given_month, given_day)]
+                      if (p[0].month, p[0].day) == (given_month, given_day)
+                      and (given_year is None or p[0].year == given_year)]
         if not candidates:
-            return None, (f"Keine Streifen vom {given_month:02d}-{given_day:02d} im Input-Verzeichnis "
+            wanted = date.strip()
+            return None, (f"Keine Streifen vom {wanted} im Input-Verzeichnis "
                           f"(Dateinamen zeigen andere Tage). Datum prüfen.")
-        month, day = given_month, given_day
     else:
-        candidates = [p for p in parsed if p[0] is not None]
-        if not candidates:
-            return None, ("Die Dateinamen enthalten nur die Uhrzeit, kein Datum. "
-                          "Bitte das Datum angeben (YYYY-MM-DD).")
-        month, day = min((p[0], p[1]) for p in candidates)
-        candidates = [p for p in candidates if (p[0], p[1]) == (month, day)]
+        candidates = parsed
 
-    first = min(candidates, key=lambda p: p[2])
-    hhmmss = first[2]
-
-    # Jahr: explizit > Systemzeit (bei Zukunftsdatum Vorjahr)
-    try:
-        if given_year is not None:
-            year, year_src = given_year, "angegeben"
-            _date(year, month, day)
-        else:
-            year, year_src = today.year, "aus Systemzeit"
-            if _date(year, month, day) > today:
-                year, year_src = year - 1, "aus Systemzeit, Vorjahr da Datum sonst in der Zukunft"
-                _date(year, month, day)
-    except ValueError:
-        return None, f"Ungültiges Datum {month:02d}-{day:02d} in den Dateinamen. Bitte Zeitstempel angeben."
-
-    timestamp = f"{year:04d}-{month:02d}-{day:02d}t{hhmmss}00"
-    info = f"aus Dateiname '{first[3]}' (frühester Streifen), Jahr {year} {year_src}"
+    first_dt, first_name = min(candidates)
+    timestamp = first_dt.strftime("%Y-%m-%dt%H%M%S") + "00"
+    info = f"aus Dateiname '{first_name}' (frühester Streifen)"
     return timestamp, info
 
 

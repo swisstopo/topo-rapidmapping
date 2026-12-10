@@ -1,8 +1,10 @@
-# Swisstopo Rapid Mapping Processor 2.0 RC
+# Swisstopo Rapid Mapping Processor 2.5
 
 [![Ask DeepWiki](https://devin.ai/assets/askdeepwiki.png)](https://deepwiki.com/swisstopo/topo-rapidmapping)
 
 Automatisiertes System für die Publikation von Rapid Mapping Daten auf der FSDI STAC Plattform.
+
+> **⚠ ALLE ZEITEN SIND IN UTC.** Zeitstempel in Item- und Asset-Namen, das STAC-`datetime`, `--timestamp` und die Zeiten in den Eingabedaten (Dateinamen, EXIF, TIFF-Header) werden **immer als UTC** behandelt. Es findet keine Umrechnung von oder nach Lokalzeit statt.
 
 ## Übersicht
 
@@ -22,7 +24,7 @@ in einem einzigen, benutzerfreundlichen Workflow mit automatischer Proxy-Erkennu
 - **EXIF-Extraktion für (EBN, EBO)**: GPS und Zeitstempel aus Einzelbildern
 - **KML-Overview (EBN, EBO)**: Automatische Generierung via STAC-Abfrage nach Upload
 - **Multi-Environment**: INT und PROD-Support
-- **Batch-Upload**: Einzelbilder werden sequenziell hochgeladen
+- **Batch-Upload**: Einzelbilder werden parallel verarbeitet und hochgeladen (mit `--debug` sequenziell)
 - **Error Handling**: Robuste Fehlerbehandlung mit detaillierten Logs
 
 ## Entwicklungs-Workflow: Integrationsbranch (int)
@@ -42,7 +44,7 @@ dein-branch  →  int  →  main
    ```bash
    python -m unittest test_functions -v
    ```
-   (aktuell 108 Tests: Konfiguration, DMC4-Zeitstempel aus Dateinamen, STAC-Löschfunktion (Ziele, Bestätigungen, bereits gelöschte Assets), Foto-/Mosaik-/GDAL-Verarbeitung, KML/STAC-Abfragen, Secrets-Prompt, Multipart-Upload-Part-Grösse — siehe `test_functions.py`)
+   (Testsuite: Konfiguration, DMC4-Zeitstempel aus Dateinamen, STAC-Löschfunktion (Ziele, Bestätigungen, bereits gelöschte Assets), Foto-/Mosaik-/GDAL-Verarbeitung, KML/STAC-Abfragen, Secrets-Prompt, Multipart-Upload-Part-Grösse — siehe `test_functions.py`)
 4. Sind die Tests grün und stimmt das Ergebnis, Pull Request von `int` → `main` öffnen und mit regulärem **Merge Commit** mergen.
 5. Nach dem Merge Commit `int` → `main`: zusätzlich ein neues Release erstellen (Tag + Release Notes auf GitHub), damit die neue Version für Nutzer:innen sichtbar und die `.exe` unter `dist/` nachvollziehbar einer Version zugeordnet ist — siehe [Version History](#version-history) für die aktuelle Versionsnummer.
 
@@ -84,7 +86,6 @@ topo-rapidmapping/
 │   ├── stac_query.py              # STAC-Abfragen
 │   ├── util_stac_delete_ram.py    # STAC-Daten löschen (Asset / Item / Datum)
 │   ├── create_index.py            # Jahres-Übersichtsindex (KML/GPKG/CSV) aller RAM/KRY-Items
-│   ├── rm_publish_quickorthophoto.sh/.bat # Hilfs-Scripts (siehe Utilities)
 │   └── rm_process_pug_images/     # PUG-Bilder verarbeiten (eigenständig)
 ├── dist/                           # Gebaute EXE
 ├── secrets/                        # Credentials (NICHT in Git!)
@@ -122,7 +123,7 @@ sudo apt install gdal-bin python3-gdal
 ### 2. .EXE (empfohlen)
 
 #### Windows (OSGeo4W Shell)
-1. Kopiere Secrets Folder und dist/rapidmapping_processor.exe ind das gleiche Verezeichnis
+1. Kopiere den Ordner `secrets` und `dist/rapidmapping_processor.exe` in das gleiche Verzeichnis (oder gib den Pfad zum `secrets`-Ordner mit `--secrets-dir` an)
 2. Führe Script in OSGeo4W Shell aus
 ```bash
 rapidmapping_processor.exe
@@ -224,7 +225,7 @@ Verwendet nur den System-Proxy (Windows-Einstellungen / Umgebungsvariablen), ohn
 **Option 4 und höher — definierter Proxy**
 Verwendet einen bestimmten Proxy aus `secrets/proxy_config.json`, identifiziert über den `name`-Eintrag (z.B. `BVCOL`). Alle anderen Verbindungswege werden übersprungen. SSL-Verifikation wird automatisch ermittelt (VPN-Detection).
 
-Via CLI-Parameter lässt sich der Modus direkt setzen (kein Dialog). Wenn alle drei Parameter `--product`, `--input` und `--timestamp` angegeben sind und `--proxy` fehlt, wird automatisch `auto` verwendet:
+Via CLI-Parameter lässt sich der Modus direkt setzen (kein Dialog). Bei einem vollständigen CLI-Aufruf (siehe [Vollständig via CLI-Parameter](#vollständig-via-cli-parameter)) ohne `--proxy` wird automatisch `auto` verwendet:
 ```bash
 --proxy auto      # Autodetect (Standard, auch impliziter Default im CLI-Modus)
 --proxy direct    # Kein Proxy (direkte Verbindung)
@@ -335,7 +336,7 @@ Das Script führt durch folgende Schritte:
    - Einzelbilder Nadir (EBN)
    - Einzelbilder Oblique (EBO)
    - QDOP-DMC4 (4-Kanal DMC4-Streifen → RGB + NRG)
-4. **Zeitstempel** (bei Mosaiken) oder nur Datum (bei Einzelbildern). Bei **QDOP-DMC4** wird der Zeitstempel aus den Streifen-Dateinamen **vorgeschlagen** (Enter = übernehmen, oder eigenen Wert eingeben) und es wird angezeigt, ob für denselben Tag bereits Items auf STAC existieren (siehe [QDOP-DMC4](#3-qdop-dmc4-4-kanal-dmc4-bildstreifen))
+4. **Zeitstempel** (bei Mosaiken) oder nur Datum (bei Einzelbildern). Bei **QDOP-DMC4** wird der Zeitstempel aus den Streifen-Dateinamen **vorgeschlagen** (Enter = übernehmen, oder eigenen Wert eingeben) und es wird angezeigt, ob für denselben Tag bereits Items auf STAC existieren (siehe [QDOP-DMC4](#3-qdop-dmc4-4-kanal-dmc4-bildstreifen)). Bei **EBN/EBO** wird das Datum aus den Bildern (TIFF-Header bzw. EXIF) **vorgeschlagen** (siehe [Datum](#datum---timestamp))
 5. **Bestätigung** und Start
 
 ### Erweiterte Option: STAC-Daten löschen
@@ -365,6 +366,94 @@ python rapidmapping_processor.py --delete date  --target 2024-07-15 --prod
 - Wird mit Variante 1 das letzte Asset gelöscht, bleibt ein leeres Item bestehen (Hinweis im Log). Es lässt sich mit Variante 2 entfernen.
 - Die Ergebnisse stehen in `logs/<ziel>_delete-<variante>_<zeit>.log`.
 - **Gelöschte Daten können nicht wiederhergestellt werden.**
+
+### Interaktiv (geführter Modus)
+
+```bash
+python rapidmapping_processor.py              # INT-Umgebung
+python rapidmapping_processor.py --prod       # PROD-Umgebung
+python rapidmapping_processor.py --upload=False  # Lokal speichern (kein Upload, WORK IN PROGRESS)
+python rapidmapping_processor.py --debug      # Debug-Modus (sequentiell, volles Logging)
+```
+
+### Vollständig via CLI-Parameter
+
+Alle Parameter können direkt übergeben werden. Es erscheint kein interaktiver Dialog, wenn `--product` und `--input` gesetzt sind und bei `qdop-rgb`/`qdop-nrg` zusätzlich `--timestamp`. Bei `qdop-dmc4`, `ebn` und `ebo` ist `--timestamp` optional (Zeitstempel bzw. Datum aus den Dateien).
+
+```bash
+# EBN (Einzelbilder Nadir) — Datumsangabe
+python rapidmapping_processor.py --product ebn --input C:\data\rm --timestamp 2025-09-03
+
+# EBO (Einzelbilder Oblique)
+python rapidmapping_processor.py --product ebo --input /data/rm --timestamp 2025-09-03
+
+# EBN/EBO ohne --timestamp — Datum aus den Bildern (TIFF-Header bzw. EXIF)
+python rapidmapping_processor.py --product ebn --input C:\data\dmc4-thumbnails
+
+# QDOP RGB Mosaic — Zeitstempel mit Hundertelsekunden
+python rapidmapping_processor.py --product qdop-rgb --input /data/rm --timestamp 2024-07-15t14300000
+
+# QDOP NRG Mosaic — Produktion
+python rapidmapping_processor.py --product qdop-nrg --input /data --timestamp 2024-07-15t143000 --prod
+
+# Lokale Ausgabe ohne Upload (in ./output/)
+python rapidmapping_processor.py --product ebn --input /data --timestamp 2025-09-03 --upload=False
+
+# Debug + lokal 
+python rapidmapping_processor.py --product ebn --input /data --timestamp 2025-09-03 --upload=False --debug
+
+# QDOP-DMC4 (4-Kanal Bildstreifen → erzeugt RGB + NRG)
+# Zeitstempel aus den Dateinamen (YYYYMMDD_Linie_hhmmss_...), kein --timestamp nötig
+python rapidmapping_processor.py --product qdop-dmc4 --input /data/dmc4
+# Nur Streifen eines Tages (Ordner mit mehreren Flugtagen), Uhrzeit aus den Dateinamen
+python rapidmapping_processor.py --product qdop-dmc4 --input /data/dmc4 --timestamp 2026-04-24
+# Zeitstempel komplett von Hand
+python rapidmapping_processor.py --product qdop-dmc4 --input /data/dmc4 --timestamp 2024-07-15t143000
+
+# STAC-Daten löschen (immer mit Anzeige + "yes" + "I agree")
+python rapidmapping_processor.py --delete asset --target ram-2017-08-25t10092400-ebn-photo.jpg
+python rapidmapping_processor.py --delete item  --target 2017-08-25t10092400
+python rapidmapping_processor.py --delete date  --target 2024-07-15 --prod
+
+# QDOP-DMC4 mit abweichender COG-Kompression
+python rapidmapping_processor.py --product qdop-dmc4 --input /data/dmc4 --timestamp 2024-07-15t143000 --cog-compress LZW
+python rapidmapping_processor.py --product qdop-dmc4 --input /data/dmc4 --timestamp 2024-07-15t143000 --cog-compress JPEG --cog-quality 85
+
+# Netzwerk-Modus explizit setzen
+python rapidmapping_processor.py --proxy direct --product ebn --input /data --timestamp 2025-09-03
+python rapidmapping_processor.py --proxy system --product ebn --input /data --timestamp 2025-09-03
+python rapidmapping_processor.py --proxy BVCOL  --product ebn --input /data --timestamp 2025-09-03
+
+# secrets-Ordner an anderem Ort (z.B. Scheduled Task, secrets nicht im Arbeitsverzeichnis)
+python rapidmapping_processor.py --secrets-dir C:\oed\temp\rm\secrets --product ebn --input /data --timestamp 2025-09-03
+```
+
+### Parameter-Übersicht
+
+| Parameter | Werte | Beschreibung |
+|-----------|-------|--------------|
+| `--product` | `ebn`, `ebo`, `qdop-rgb`, `qdop-nrg`, `qdop-dmc4` | Produkttyp |
+| `--input` | Pfad | Quellverzeichnis mit Eingabedaten |
+| `--timestamp` | `YYYY-MM-DD` oder `YYYY-MM-DDthhmmss[cc]` | Datum/Zeitstempel. Bei `qdop-dmc4` optional: weglassen (aus den Streifen-Dateinamen), `YYYY-MM-DD`/`MM-DD` (nur Streifen dieses Tages) oder voll. Bei `ebn`/`ebo` optional: weglassen (Datum aus TIFF-Header bzw. EXIF) oder `YYYY-MM-DD` (gilt für alle Item- und Asset-Namen) |
+| `--delete` | `asset`, `item`, `date` | Erweitert: STAC-Daten löschen (EIN Asset / EIN Item inkl. Assets / ALLE Items eines Datums). Braucht `--target`, nicht kombinierbar mit `--product`/`--input`/`--timestamp` |
+| `--target` | Asset-Name, Item oder Datum | Ziel für `--delete`, z.B. `ram-2017-08-25t10092400-ebn-photo.jpg`, `2017-08-25t10092400` oder `2024-07-15` |
+| `--proxy` | `auto`, `direct`, `system`, Proxy-Name | Netzwerk-Modus. Wenn weggelassen: `auto` im CLI-Modus, interaktive Auswahl im Dialog-Modus |
+| `--upload` | `True` / `False` | Upload zu STAC (False → ./output/) |
+| `--prod` | Flag | Produktionsumgebung (default: INT) |
+| `--debug` | Flag | Sequentiell + volles Logging |
+| `--cog-compress` | `JPEG`, `LZW`, `DEFLATE`, `ZSTD`, `WEBP`, `NONE` | COG-Kompressionsverfahren, nur für `qdop-dmc4` (default: `JPEG`) |
+| `--cog-quality` | `1`-`100` | JPEG-Qualität für COG, nur bei `--cog-compress JPEG` (default: `85`) |
+| `--secrets-dir` | Pfad | Pfad zum `secrets`-Ordner, falls nicht im aktuellen Arbeitsverzeichnis (default: `secrets/`) |
+
+### Debug-Modus direkt im Code setzen
+
+Für Entwicklung ohne CLI-Argumente kann `DEBUG_MODE_DEFAULT` direkt in `rapidmapping_processor.py` gesetzt werden:
+
+```python
+# in rapidmapping_processor.py (vor main())
+DEBUG_MODE_DEFAULT = True   # Debug ein
+DEBUG_MODE_DEFAULT = False  # Debug aus (Produktion)
+```
 
 ## Produkttypen & Workflows
 
@@ -415,31 +504,40 @@ Vor der Konvertierung wird geprüft, ob am Zielort genug freier Speicherplatz vo
 (Mosaike können im zweistelligen GB-Bereich liegen) — reicht der Speicher nicht, bricht der
 Lauf mit klarer Fehlermeldung ab, statt die Konvertierung zu versuchen.
 
-**Externes Mosaic-Erstellungs-Script verfügbar:**
-- `rm_publish_quickorthophoto.bat` für ADS100 Flightline-Mosaike
-- Erstellt VRT → Warp → COG Pipeline
-
 ### 2. Einzelbilder (Nadir/Oblique)
 
 #### Input Requirements
-- **Verzeichnis mit JPEG-Dateien**
-- **EXIF-Daten erforderlich**: GPS + Zeitstempel
+- **Verzeichnis mit JPEG-Dateien** (GPS + Zeitstempel aus EXIF) **oder mit TIF-Dateien** (DMC-4-Thumbnails, z.B. `001_id111cL150157.tif`, Zeitstempel aus `TIFFTAG_DATETIME`)
+- Liegen TIF-Dateien im Ordner, wird im TIF-Modus verarbeitet (JPEG-Dateien im selben Ordner werden dann ignoriert)
+
+#### Datum (`--timestamp`)
+Gilt gleich für EBN und EBO, für TIF (DMC-4-Thumbnails) und JPEG.
+
+- `--timestamp` ist **optional**. Fehlt er, wird das Datum aus allen Bildern gelesen: bei TIF aus `TIFFTAG_DATETIME`, bei JPEG aus EXIF `DateTimeOriginal` (Fallback: Zeitstempel im Dateinamen). Im CLI läuft das ohne Rückfrage; im Dialog erscheint das Datum als **Vorschlag** (Enter = übernehmen, oder eigenes Datum eingeben).
+- Stammen die Bilder von **mehreren Tagen** oder steht in keinem Bild ein Datum, bricht der CLI-Lauf mit Erklärung ab: dann `--timestamp` angeben oder die Bilder pro Tag in eigene Ordner legen. Ordnername, Änderungsdatum der Datei oder das heutige Datum werden **nie** verwendet.
+- **Das gewählte Datum gilt für alles:** Item- und Asset-Namen aller Bilder (`ram-<Datum>t<Uhrzeit>...`), damit auch das STAC-`datetime`, und das KML-/CSV-Overview-Item (`ram-<Datum>t23595900`). Die **Uhrzeit** pro Bild kommt immer aus den Dateien. Wird ein anderes Datum angegeben als in den Bildern steht (z.B. `--timestamp 2000-01-01`), heissen die Items entsprechend `ram-2000-01-01t...`; im Dialog erscheint dazu eine Warnung. Die EXIF-Daten im hochgeladenen Bild bleiben unverändert.
+- Die GUI (`0_GUI_rapidmapping_STACimport.py`) verlangt das Datum weiterhin.
 
 #### Workflow
 ```
-1. Für jedes Foto:
+0. Nur TIF-Modus (DMC-4-Thumbnails):
+   ├─ TIFF-Header aller Dateien lesen (Footprint, TIFFTAG_DATETIME)
+   ├─ Minimale Dateiauswahl (Greedy Polygon Set Cover, 99 % Abdeckung)
+   └─ Ausgewählte TIF → JPEG mit EXIF (GPS + Zeit)
+
+1. Für jedes Foto (parallel; mit --debug sequenziell):
    ├─ EXIF extrahieren (gdalinfo)
    │  ├─ GPS-Koordinaten (Lat/Lon)
-   │  └─ Zeitstempel (EXIF_DateTimeOriginal)
+   │  └─ Zeitstempel (EXIF_DateTimeOriginal; TIF-Modus: TIFFTAG_DATETIME)
    │
    ├─ Foto umbenennen in temp_dir
-   │  → ram-YYYY-MM-DDthhmmss-ebn.jpg
+   │  → ram-YYYY-MM-DDthhmmsscc-ebn-photo.jpg
    │
    ├─ Thumbnail erstellen (gdal_translate)
-   │  → thumbnail.jpg (640x480px, Aspect Ratio erhalten)
+   │  → thumbnail.jpg (max. 640x480px, Seitenverhältnis erhalten)
    │
-   ├─ STAC-Upload (beide Assets)
-   │  ├─ ram-YYYY-MM-DDthhmmss-ebn.jpg
+   ├─ STAC-Upload → Item: ram-YYYY-MM-DDthhmmsscc
+   │  ├─ ram-YYYY-MM-DDthhmmsscc-ebn-photo.jpg
    │  └─ thumbnail.jpg
    │
    └─ Cleanup (temp-Dateien löschen)
@@ -457,9 +555,9 @@ Lauf mit klarer Fehlermeldung ab, statt die Konvertierung zu versuchen.
 
 #### Output-Naming (pro Foto)
 ```
-Item:  ram-2024-07-15t12052300-ebn
-Asset: ram-2024-07-15t12052300-ebn.jpg (Original)
-Asset: thumbnail.jpg (640x480px Thumbnail)
+Item:  ram-2024-07-15t12052300
+Asset: ram-2024-07-15t12052300-ebn-photo.jpg (Original)
+Asset: thumbnail.jpg (max. 640x480px Thumbnail)
 ```
 
 #### Output-Naming (KML-Overview)
@@ -475,7 +573,8 @@ Asset: ram-2024-07-15t23595900-ebn.txt
 - **KML**: Enthält dadurch immer nur Fotos mit GPS-Daten (übersprungene Fotos ohne Position landen nie in STAC)
 
 #### Zeitstempel-Handling
-- Zeitstempel wird aus EXIF (`DateTimeOriginal`) oder, falls nicht vorhanden, aus dem Dateinamen ermittelt
+- JPEG: Zeitstempel wird aus EXIF (`DateTimeOriginal`) oder, falls nicht vorhanden, aus dem Dateinamen ermittelt
+- TIF-Modus (DMC-4-Thumbnails): Zeitstempel aus `TIFFTAG_DATETIME`. Bilder mit derselben Sekunde (Burst) erhalten fortlaufende Hundertstel (`cc` = 01, 02, …). Fehlt `TIFFTAG_DATETIME`, wird das Bild wie unten übersprungen und protokolliert
 - **Kein Timestamp ermittelbar (weder EXIF noch Dateiname)**: Foto wird **nicht** mit dem aktuellen Datum importiert, sondern übersprungen. Wird klar protokolliert (Terminal + Log-Datei), inklusive Dateiname, sowohl direkt beim Verarbeiten als auch gesammelt in der Verarbeitungszusammenfassung am Ende des Laufs
 
 ### 3. QDOP-DMC4 (4-Kanal DMC4-Bildstreifen)
@@ -484,16 +583,16 @@ Asset: ram-2024-07-15t23595900-ebn.txt
 - **Verzeichnis mit einem oder mehreren 4-Band TIF-Streifen**
 - **Kein CRS zugewiesen** — Daten liegen in EPSG:2056 (LV95), werden automatisch zugewiesen
 - **Bandstruktur**: Band 1 = Rot, Band 2 = Grün, Band 3 = Blau, Band 4 = Nahinfrarot
-- **Dateinamen der Streifen** (für den automatischen Zeitstempel): `MMDD_hhmm_Linie_..._RGBN.tif`, z.B. `0312_1234_052_41216_RGBN.tif` (12. März, 12:34 Uhr, Linie 052)
+- **Dateinamen der Streifen** (für den automatischen Zeitstempel): `YYYYMMDD_LinienNR_hhmmss_FrameNr_Sensorhead.tif`, z.B. `20260424_073_104614_383_41216.tif` (24. April 2026, 10:46:14 Uhr, Linie 073). FrameNr und Sensorhead werden nicht ausgewertet
 
 #### Zeitstempel (automatisch aus den Dateinamen)
 Der Zeitstempel muss nicht mehr von Hand eingetippt werden:
 
-- Verwendet wird der **früheste Streifen** (erster Frame der Serie). Fehlen Sekunden im Dateinamen, sind Sekunden und Hundertstel `00` (z.B. `0312_1234_...` → `2026-03-12t12340000`).
-- Das **Jahr** steht nicht im Dateinamen und kommt aus der **Systemzeit**. Läge das Datum damit in der Zukunft (Flug im Dezember, Verarbeitung im Januar), wird automatisch das Vorjahr verwendet. Soll es anders sein, das Jahr mit `--timestamp YYYY-MM-DD` angeben.
-- **CLI:** `--timestamp` ist bei `qdop-dmc4` **optional** und läuft ohne Rückfrage durch. Das verwendete Ergebnis und seine Herkunft stehen im Log. Möglich sind: weglassen, `MM-DD` oder `YYYY-MM-DD` (Uhrzeit aus den Dateinamen) oder der volle Zeitstempel `YYYY-MM-DDthhmmss[cc]` (wird unverändert verwendet).
+- Verwendet wird der **früheste Streifen** (frühestes Datum und früheste Uhrzeit, nicht die tiefste Liniennummer). Die Hundertstel sind `00` (z.B. `20260424_073_104614_...` → `2026-04-24t10461400`).
+- Datum inkl. Jahr und Uhrzeit inkl. Sekunden stehen vollständig im Dateinamen, die Systemzeit wird nicht verwendet.
+- **CLI:** `--timestamp` ist bei `qdop-dmc4` **optional** und läuft ohne Rückfrage durch. Das verwendete Ergebnis und seine Herkunft stehen im Log. Möglich sind: weglassen, `YYYY-MM-DD` oder `MM-DD` (nur Streifen dieses Tages, z.B. wenn der Ordner mehrere Flugtage enthält) oder der volle Zeitstempel `YYYY-MM-DDthhmmss[cc]` (wird unverändert verwendet).
 - **Dialog:** der Zeitstempel wird als **Vorschlag** angezeigt (Enter = übernehmen, oder eigenen Wert eingeben). Danach wird (bei aktivem Upload) angezeigt, ob für **denselben Tag bereits Items** auf STAC existieren, damit ein mögliches Duplikat vor der Verarbeitung auffällt.
-- Alternatives Dateinamen-Format `Linie_hhmmss.tif` (z.B. `041_091636.tif`) enthält kein Datum: dann muss das Datum angegeben werden (`--timestamp YYYY-MM-DD`).
+- Ältere Namensformate (`MMDD_hhmm_..._RGBN.tif`, `Linie_hhmmss.tif`) werden nicht mehr erkannt. Für solche Daten den vollen Zeitstempel angeben (`--timestamp YYYY-MM-DDthhmmss`).
 - Passt **kein** Dateiname, wird **nie** das heutige Datum eingesetzt. Stattdessen bricht das Tool mit einer Anleitung ab (bzw. fragt im Dialog nach dem vollständigen Zeitstempel).
 - Die GUI (`0_GUI_rapidmapping_STACimport.py`) verlangt den Zeitstempel weiterhin.
 
@@ -615,6 +714,40 @@ Beispiele:
 - ram-2024-07-15t23595900          (KML-Overview-Item EBN oder EBO)
 ```
 
+## STAC Item- und Asset-Namenskonvention
+
+### Zeitstempel mit Hundertelsekunden (alle Produkte)
+
+Alle Items und Assets enthalten immer einen 2-stelligen Hundertelsekunden-Suffix (`cc`, default `00`):
+
+```
+ram-YYYY-MM-DDthhmmsscc
+```
+
+Beispiele:
+- `ram-2025-09-03t12523700`  (kein Burst, cc=00)
+- `ram-2025-09-03t08002801`  (Burst-Frame 1, cc=01)
+- `ram-2025-09-03t08002802`  (Burst-Frame 2, cc=02)
+
+### QDOP RGB/NRG Mosaike — gemeinsames Item
+
+Beide Mosaikvarianten (RGB und NRG) desselben Aufnahmezeitpunkts werden als Assets **im selben STAC Item** gespeichert:
+
+```
+Item:   ram-2024-07-15t14300000
+Assets: ram-2024-07-15t14300000-qdop-rgb-mosaic.tif
+        ram-2024-07-15t14300000-qdop-nrg-mosaic.tif
+        thumbnail.jpg
+```
+
+### EBN / EBO Einzelbilder
+
+```
+Item:   ram-2025-09-03t12523700
+Assets: ram-2025-09-03t12523700-ebn-photo.jpg
+        thumbnail.jpg
+```
+
 ## Konfigurationsdateien
 
 ### configuration.py
@@ -708,7 +841,7 @@ aus dem richtigen Verzeichnis nötig:
 -> Pfad zum secrets-Ordner (Enter = abbrechen): C:\oed\temp\rm\secrets
 ```
 
-**Vollständiger CLI-Aufruf** (`--product`/`--input`/`--timestamp` alle gesetzt, z.B.
+**Vollständiger CLI-Aufruf** (`--product` und `--input` gesetzt, bei `qdop-rgb`/`qdop-nrg` zusätzlich `--timestamp`; z.B.
 Scheduled Task ohne Person am Terminal): fragt NICHT interaktiv nach, sondern gibt die
 Meldung aus und bricht sofort mit Exit-Code 1 ab — ein `input()`-Prompt würde in einem
 unbeaufsichtigten Lauf sonst unbemerkt für immer auf Eingabe warten.
@@ -794,13 +927,10 @@ Beispiel: logs/2025-09-03_ebn_20260908-143512.log
 
 ### Log-Level anpassen
 
-In `rapidmapping_processor.py`:
+In `rapidmapping_processor.py` (am Dateianfang):
 ```python
-# Zeile 51-54
-logging.basicConfig(
-    level=logging.DEBUG,  # DEBUG | INFO | WARNING | ERROR
-    format='%(levelname)s: %(message)s'
-)
+logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
+# level: DEBUG | INFO | WARNING | ERROR
 ```
 
 ### Temp-Verzeichnis bei Fehlern
@@ -808,9 +938,11 @@ logging.basicConfig(
 Bei Fehlern bleibt `temp/` erhalten für Debugging:
 ```
 temp/
-├── ram-2024-07-15t120523-ebn.jpg  # Umbenanntes Foto
-├── thumbnail.jpg                   # Thumbnail
-└── ...                             # Weitere temporäre Dateien
+├── temp_photos/                                  # EBN/EBO: ein Unterordner pro Bild
+│   └── _worker_ram-2024-07-15t12052300/
+│       ├── ram-2024-07-15t12052300-ebn-photo.jpg # Umbenanntes Foto
+│       └── thumbnail.jpg                         # Thumbnail
+└── ...                                           # Weitere temporäre Dateien
 ```
 
 ## Workflow-Diagramm
@@ -944,137 +1076,6 @@ Kartenausschnitt: als iFrame in rapidmapping.ch integrieren
 
 Wir stellen mehrere Hilfs-Scripts zur Verfügung, die bei verschiedenen Aufgaben unterstützen. Diese befinden sich im Verzeichnis [utilities](utilities/).
 
-### rm_publish_quickorthophoto.sh/bat
-
-#### Beschreibung
-Ein Bash/DOS-Script zur Automatisierung der Publikation von Quick-Orthophoto-Produkten. Verarbeitet Exporte von ADS100-Flightlines (GeoTIFF-Dateien) und erstellt ein nahtloses Mosaic, das anschließend in ein Cloud Optimized GeoTIFF (COG) mit RGB-Bändern konvertiert wird. Basiert auf https://github.com/geostandards-ch/cog-best-practices
-
-#### Features
-- **Interaktive Eingabeaufforderungen** für Input/Output-Verzeichnisse, Dateiname und GSD (Ground Sample Distance)
-- **Verwendet GDAL-Tools** (gdalbuildvrt, gdalwarp, gdal_translate) für effiziente Verarbeitung
-- **Verarbeitet große Datensätze** mit Multi-Threading und optimierten Einstellungen
-
-#### Verwendung
-
-### Interaktiv (geführter Modus)
-
-```bash
-python rapidmapping_processor.py              # INT-Umgebung
-python rapidmapping_processor.py --prod       # PROD-Umgebung
-python rapidmapping_processor.py --upload=False  # Lokal speichern (kein Upload, WORK IN PROGRESS)
-python rapidmapping_processor.py --debug      # Debug-Modus (sequentiell, volles Logging)
-```
-
-### Vollständig via CLI-Parameter
-
-Alle Parameter können direkt übergeben werden
-Kein interaktiver Dialog  --product, --input und --timestamp alle gesetzt sind
-
-```bash
-# EBN (Einzelbilder Nadir) — Datumsangabe
-python rapidmapping_processor.py --product ebn --input C:\data\rm --timestamp 2025-09-03
-
-# EBO (Einzelbilder Oblique)
-python rapidmapping_processor.py --product ebo --input /data/rm --timestamp 2025-09-03
-
-# QDOP RGB Mosaic — Zeitstempel mit Hundertelsekunden
-python rapidmapping_processor.py --product qdop-rgb --input /data/rm --timestamp 2024-07-15t14300000
-
-# QDOP NRG Mosaic — Produktion
-python rapidmapping_processor.py --product qdop-nrg --input /data --timestamp 2024-07-15t143000 --prod
-
-# Lokale Ausgabe ohne Upload (in ./output/)
-python rapidmapping_processor.py --product ebn --input /data --timestamp 2025-09-03 --upload=False
-
-# Debug + lokal 
-python rapidmapping_processor.py --product ebn --input /data --timestamp 2025-09-03 --upload=False --debug
-
-# QDOP-DMC4 (4-Kanal Bildstreifen → erzeugt RGB + NRG)
-# Zeitstempel aus den Dateinamen (Jahr aus Systemzeit), kein --timestamp nötig
-python rapidmapping_processor.py --product qdop-dmc4 --input /data/dmc4
-# Datum vorgeben (z.B. anderes Jahr), Uhrzeit aus den Dateinamen
-python rapidmapping_processor.py --product qdop-dmc4 --input /data/dmc4 --timestamp 2026-03-12
-# Zeitstempel komplett von Hand
-python rapidmapping_processor.py --product qdop-dmc4 --input /data/dmc4 --timestamp 2024-07-15t143000
-
-# STAC-Daten löschen (immer mit Anzeige + "yes" + "I agree")
-python rapidmapping_processor.py --delete asset --target ram-2017-08-25t10092400-ebn-photo.jpg
-python rapidmapping_processor.py --delete item  --target 2017-08-25t10092400
-python rapidmapping_processor.py --delete date  --target 2024-07-15 --prod
-
-# QDOP-DMC4 mit abweichender COG-Kompression
-python rapidmapping_processor.py --product qdop-dmc4 --input /data/dmc4 --timestamp 2024-07-15t143000 --cog-compress LZW
-python rapidmapping_processor.py --product qdop-dmc4 --input /data/dmc4 --timestamp 2024-07-15t143000 --cog-compress JPEG --cog-quality 85
-
-# Netzwerk-Modus explizit setzen
-python rapidmapping_processor.py --proxy direct --product ebn --input /data --timestamp 2025-09-03
-python rapidmapping_processor.py --proxy system --product ebn --input /data --timestamp 2025-09-03
-python rapidmapping_processor.py --proxy BVCOL  --product ebn --input /data --timestamp 2025-09-03
-
-# secrets-Ordner an anderem Ort (z.B. Scheduled Task, secrets nicht im Arbeitsverzeichnis)
-python rapidmapping_processor.py --secrets-dir C:\oed\temp\rm\secrets --product ebn --input /data --timestamp 2025-09-03
-```
-
-### Parameter-Übersicht
-
-| Parameter | Werte | Beschreibung |
-|-----------|-------|--------------|
-| `--product` | `ebn`, `ebo`, `qdop-rgb`, `qdop-nrg`, `qdop-dmc4` | Produkttyp |
-| `--input` | Pfad | Quellverzeichnis mit Eingabedaten |
-| `--timestamp` | `YYYY-MM-DD` oder `YYYY-MM-DDthhmmss[cc]` | Datum/Zeitstempel. Bei `qdop-dmc4` optional: weglassen, `MM-DD`, `YYYY-MM-DD` oder voll (fehlende Teile aus den Streifen-Dateinamen bzw. dem Systemjahr) |
-| `--delete` | `asset`, `item`, `date` | Erweitert: STAC-Daten löschen (EIN Asset / EIN Item inkl. Assets / ALLE Items eines Datums). Braucht `--target`, nicht kombinierbar mit `--product`/`--input`/`--timestamp` |
-| `--target` | Asset-Name, Item oder Datum | Ziel für `--delete`, z.B. `ram-2017-08-25t10092400-ebn-photo.jpg`, `2017-08-25t10092400` oder `2024-07-15` |
-| `--proxy` | `auto`, `direct`, `system`, Proxy-Name | Netzwerk-Modus. Wenn weggelassen: `auto` im CLI-Modus, interaktive Auswahl im Dialog-Modus |
-| `--upload` | `True` / `False` | Upload zu STAC (False → ./output/) |
-| `--prod` | Flag | Produktionsumgebung (default: INT) |
-| `--debug` | Flag | Sequentiell + volles Logging |
-| `--cog-compress` | `JPEG`, `LZW`, `DEFLATE`, `ZSTD`, `WEBP`, `NONE` | COG-Kompressionsverfahren, nur für `qdop-dmc4` (default: `JPEG`) |
-| `--cog-quality` | `1`-`100` | JPEG-Qualität für COG, nur bei `--cog-compress JPEG` (default: `85`) |
-| `--secrets-dir` | Pfad | Pfad zum `secrets`-Ordner, falls nicht im aktuellen Arbeitsverzeichnis (default: `secrets/`) |
-
-### Debug-Modus direkt im Code setzen
-
-Für Entwicklung ohne CLI-Argumente kann `DEBUG_MODE_DEFAULT` direkt in `rapidmapping_processor.py` gesetzt werden:
-
-```python
-# Zeile ~250 in rapidmapping_processor.py
-DEBUG_MODE_DEFAULT = True   # Debug ein
-DEBUG_MODE_DEFAULT = False  # Debug aus (Produktion)
-```
-
-## STAC Item- und Asset-Namenskonvention
-
-### Zeitstempel mit Hundertelsekunden (alle Produkte)
-
-Alle Items und Assets enthalten immer einen 2-stelligen Hundertelsekunden-Suffix (`cc`, default `00`):
-
-```
-ram-YYYY-MM-DDthhmmsscc
-```
-
-Beispiele:
-- `ram-2025-09-03t12523700`  (kein Burst, cc=00)
-- `ram-2025-09-03t08002801`  (Burst-Frame 1, cc=01)
-- `ram-2025-09-03t08002802`  (Burst-Frame 2, cc=02)
-
-### QDOP RGB/NRG Mosaike — gemeinsames Item
-
-Beide Mosaikvarianten (RGB und NRG) desselben Aufnahmezeitpunkts werden als Assets **im selben STAC Item** gespeichert:
-
-```
-Item:   ram-2024-07-15t14300000
-Assets: ram-2024-07-15t14300000-qdop-rgb-mosaic.tif
-        ram-2024-07-15t14300000-qdop-nrg-mosaic.tif
-        thumbnail.jpg
-```
-
-### EBN / EBO Einzelbilder
-
-```
-Item:   ram-2025-09-03t12523700
-Assets: ram-2025-09-03t12523700-ebn-photo.jpg
-        thumbnail.jpg
-```
 ### rm_process_pug_images.py
 
 #### Beschreibung
@@ -1205,7 +1206,7 @@ Bei Problemen:
 
 ### Upload-Geschwindigkeit
 - **Multipart-Upload**: Für jedes Asset verwendet, Part-Grösse passt sich der Dateigrösse an (siehe unten) — kein hartes Limit mehr bei sehr grossen Mosaiken
-- **Batch-Processing**: Einzelbilder werden sequenziell verarbeitet
+- **Batch-Processing**: Einzelbilder werden parallel verarbeitet (mit `--debug` sequenziell)
 - **Thumbnail-Größe**: 640x480px für schnelleren Upload
 
 ### Multipart-Upload bei sehr grossen Assets
@@ -1234,10 +1235,13 @@ MIT
 
 ## Version History
 
-### Unreleased (Branch `feature/dmc4-timestamp-and-delete`)
-- **QDOP-DMC4: Zeitstempel aus den Streifen-Dateinamen (Issue #24)**: `--timestamp` ist bei `qdop-dmc4` optional. Uhrzeit (und Monat/Tag) kommen aus dem frühesten Streifen (`MMDD_hhmm_Linie_..._RGBN.tif`), das Jahr aus der Systemzeit (bei Zukunftsdatum Vorjahr). Im Dialog wird der Zeitstempel als Vorschlag angezeigt und es werden bereits vorhandene Items desselben Tages aufgelistet. Neue Funktion `configuration.suggest_dmc4_timestamp()`. Ohne passenden Dateinamen wird nie das heutige Datum eingesetzt
+### v2.5 (in Entwicklung, noch nicht released)
+- **Entfernt: `utilities/rm_publish_quickorthophoto.sh/.bat`** (ADS100-Mosaik-Script, wird nicht mehr gebraucht)
+- **QDOP-DMC4: Zeitstempel aus den Streifen-Dateinamen (Issue #24)**: `--timestamp` ist bei `qdop-dmc4` optional. Datum und Uhrzeit kommen aus dem frühesten Streifen. Nachbesserung: echtes Namensformat `YYYYMMDD_LinienNR_hhmmss_FrameNr_Sensorhead.tif` (Jahr und Sekunden aus dem Dateinamen, keine Systemzeit mehr); die früheren Formate `MMDD_hhmm_..._RGBN.tif` und `Linie_hhmmss.tif` werden nicht mehr erkannt. Im Dialog wird der Zeitstempel als Vorschlag angezeigt und es werden bereits vorhandene Items desselben Tages aufgelistet. Neue Funktion `configuration.suggest_dmc4_timestamp()`. Ohne passenden Dateinamen wird nie das heutige Datum eingesetzt
 - **STAC-Daten löschen in der EXE (Issue #30)**: Neue Optionen `--delete asset|item|date` und `--target`, im Dialog als Startfrage "Erweitert: STAC-Daten LÖSCHEN". Immer mit Anzeige und zwei Bestätigungen (`yes`, `I agree`). Die Logik in `utilities/util_stac_delete_ram.py` ist jetzt aus `rapidmapping_processor.py` importierbar (Imports repariert, URLs aus `configuration.py`), Ausgaben gehen ins Logging und damit in die Log-Datei. Ein Asset, das STAC mit 404 meldet (bereits gelöscht), blockiert das Löschen des Items nicht mehr
-- **README**: DeepWiki-Badge repariert (neue Bild-URL), Projektstruktur und Installations-Nummerierung aktualisiert
+- **README**: DeepWiki-Badge repariert (neue Bild-URL), Projektstruktur und Installations-Nummerierung aktualisiert. Hinweis "Alle Zeiten sind UTC" oben; Kapitel zur Verwendung des Hauptscripts und zur Namenskonvention an die richtige Stelle verschoben; EBN/EBO-Namen und -Workflow korrigiert
+- **EBN/EBO: Datum aus den Bildern (Issue #36)**: `--timestamp` ist bei `ebn`/`ebo` optional, für TIF (DMC-4-Thumbnails, `TIFFTAG_DATETIME`) und JPEG (EXIF). Neue Funktion `photo_processor.suggest_photo_date()`; bei mehreren Tagen oder ohne Datum Abbruch mit Erklärung, nie das heutige Datum. Im Dialog als Vorschlag. Das gewählte (auch manuell geänderte) Datum gilt jetzt auch für die Item- und Asset-Namen der Bilder (`photo_processor.apply_date_override()`), die Uhrzeit bleibt aus den Bildern. Vorher bekamen die Bilder das Datum aus den Dateien und das Overview-Item das angegebene Datum: KML/CSV fanden dann keine Items und der Upload der TXT schlug fehl (404)
+- **Fix: TIF ohne `TIFFTAG_DATETIME` (EBN/EBO)**: wird übersprungen und protokolliert (wie JPEG ohne Zeitstempel), statt mit der aktuellen Uhrzeit importiert zu werden
 
 ### v2.4 (2025-09)
 - **GUI**: Formularbasierte Oberfläche (`0_GUI_rapidmapping_STACimport.py`) als Alternative zur CLI, baut dieselben CLI-Flags und läuft weiterhin über `rapidmapping_processor.py`/`.exe` als Subprocess

@@ -285,8 +285,8 @@ def resolve_dmc4_timestamp(input_dir, raw=None):
     Bestimmt den DMC4-Zeitstempel aus den Streifen-Dateinamen.
 
     raw (optional, bereits normalisiert):
-      - None            -> alles aus Dateinamen + Systemjahr
-      - 'MM-DD' / 'YYYY-MM-DD' -> Datum vorgegeben, Uhrzeit aus Dateinamen
+      - None            -> alles aus den Dateinamen (YYYYMMDD_Linie_hhmmss_...)
+      - 'YYYY-MM-DD' / 'MM-DD' -> nur Streifen dieses Tages, Uhrzeit aus Dateinamen
       - voller Zeitstempel     -> wird unverändert verwendet
 
     Returns:
@@ -307,20 +307,31 @@ def prompt_timestamp(product_type, default=None, default_info=None):
     übernimmt Enter den Vorschlag; eine Eingabe überschreibt ihn.
     """
     if default:
-        print("\n Bitte Aufnahmezeitpunkt bestätigen:")
+        # EBN/EBO: nur Datum (YYYY-MM-DD), sonst voller Zeitstempel
+        date_only = product_type in [ProductType.EBN, ProductType.EBO]
+        fmt = "YYYY-MM-DD" if date_only else "YYYY-MM-DDthhmmss"
+        print(f"\n Bitte {'Aufnahmedatum' if date_only else 'Aufnahmezeitpunkt'} bestätigen:")
         print(f"   Vorschlag {default_info or ''}")
         print(f"   -> {default}")
-        print("   Enter = Vorschlag übernehmen, oder eigenen Wert eingeben (YYYY-MM-DDthhmmss)")
+        print(f"   Enter = Vorschlag übernehmen, oder eigenen Wert eingeben ({fmt})")
         while True:
             timestamp = input("-> ").strip().lower()
             if timestamp == '':
                 logger.info(f"✓ Vorschlag übernommen: {default}")
                 return default
-            timestamp = normalize_cli_timestamp(timestamp)
-            if validate_timestamp(timestamp):
-                logger.info(f"✓ Zeitstempel validiert: {timestamp}")
-                return timestamp
-            logger.error("✗ Ungültiges Format. Bitte YYYY-MM-DDthhmmss verwenden (oder Enter für den Vorschlag).")
+            if date_only:
+                try:
+                    datetime.strptime(timestamp, '%Y-%m-%d')
+                    logger.info(f"✓ Datum validiert: {timestamp}")
+                    return timestamp
+                except ValueError:
+                    pass
+            else:
+                timestamp = normalize_cli_timestamp(timestamp)
+                if validate_timestamp(timestamp):
+                    logger.info(f"✓ Zeitstempel validiert: {timestamp}")
+                    return timestamp
+            logger.error(f"✗ Ungültiges Format. Bitte {fmt} verwenden (oder Enter für den Vorschlag).")
 
     if product_type in [ProductType.EBN, ProductType.EBO]:
         print("\n Bitte Aufnahmedatum angeben:")
@@ -366,11 +377,47 @@ def get_dmc4_timestamp(input_dir, raw_timestamp, interactive):
 
     if timestamp is None:
         logger.error(f"✗ Zeitstempel für DMC4 konnte nicht bestimmt werden: {info}")
-        logger.error("  Was tun: --timestamp angeben, z.B. --timestamp 2026-03-12 "
-                     "(Datum, Uhrzeit aus Dateinamen) oder --timestamp 2026-03-12t123400.")
+        logger.error("  Was tun: Dateinamen prüfen (YYYYMMDD_Linie_hhmmss_Frame_Sensorhead.tif) "
+                     "oder --timestamp vollständig angeben, z.B. --timestamp 2026-04-24t104614.")
         return None
     logger.info(f"✓ Zeitstempel (DMC4, automatisch): {timestamp}  ({info})")
     return timestamp
+
+
+def get_photo_date(input_dir, product_type, interactive):
+    """
+    EBN/EBO: Aufnahmedatum aus den Bildern (Issue #36).
+    TIF (DMC-4-Thumbnails): TIFFTAG_DATETIME; JPEG: EXIF (Fallback Dateiname).
+
+    CLI (interactive=False): ohne Rückfrage; bei Problemen None + klare Meldung.
+    Dialog (interactive=True): Vorschlag, per Enter übernehmbar oder überschreibbar.
+    Das gewählte Datum gilt danach auch für die Item- und Asset-Namen der Bilder.
+
+    Returns:
+        str | None: Datum 'YYYY-MM-DD' oder None bei Fehler
+    """
+    from utilities.photo_processor import suggest_photo_date
+
+    logger.info(" Lese Aufnahmedatum aus den Bildern...")
+    date, info = suggest_photo_date(Path(input_dir))
+
+    if interactive:
+        if date is None:
+            logger.warning(f"! Kein automatischer Vorschlag möglich: {info}")
+            return prompt_timestamp(product_type)
+        chosen = prompt_timestamp(product_type, default=date, default_info=f"({info})")
+        if chosen != date:
+            logger.warning(f"! Manuelles Datum {chosen} weicht vom Datum in den Bildern ({date}) ab: "
+                           f"Item- und Asset-Namen erhalten {chosen}, die Uhrzeit bleibt aus den Bildern.")
+        return chosen
+
+    if date is None:
+        logger.error(f"✗ Aufnahmedatum konnte nicht aus den Bildern bestimmt werden: {info}")
+        logger.error("  Was tun: Datum mit --timestamp angeben, z.B. --timestamp 2025-07-10 "
+                     "(bei mehreren Tagen: Bilder pro Tag in eigene Ordner aufteilen).")
+        return None
+    logger.info(f"✓ Datum ({product_type.value}, automatisch): {date}  ({info})")
+    return date
 
 
 def show_existing_items_for_date(hostname, auth, timestamp):
@@ -926,6 +973,7 @@ def process_photos_workflow(
             environment=environment,
             upload_enabled=upload_enabled,
             debug=debug,
+            date=date,
         )
 
         if not result:
@@ -1058,9 +1106,13 @@ def main():
     python rapidmapping_processor.py --proxy BVCOL  --product ebn --input /data --timestamp 2025-09-03
     python rapidmapping_processor.py --secrets-dir C:\\oed\\temp\\rm\\secrets --product ebn --input /data --timestamp 2025-09-03
 
+    EBN/EBO: Datum kommt aus den Bildern (TIFF-Header bzw. EXIF, --timestamp optional).
+    Ein angegebenes Datum gilt auch für die Item- und Asset-Namen (Uhrzeit aus den Bildern):
+    python rapidmapping_processor.py --product ebn --input /data/thumbnails
+
     DMC4: Zeitstempel kommt aus den Streifen-Dateinamen (--timestamp optional):
     python rapidmapping_processor.py --product qdop-dmc4 --input /data/dmc4
-    python rapidmapping_processor.py --product qdop-dmc4 --input /data/dmc4 --timestamp 2026-03-12
+    python rapidmapping_processor.py --product qdop-dmc4 --input /data/dmc4 --timestamp 2026-04-24
 
     Erweitert: STAC-Daten löschen (immer mit Anzeige + "yes" + "I agree"):
     python rapidmapping_processor.py --delete asset --target ram-2017-08-25t10092400-ebn-photo.jpg
@@ -1085,11 +1137,11 @@ def main():
                         help='Produkttyp: ebn, ebo, qdop-rgb, qdop-nrg, qdop-dmc4')
     parser.add_argument('--timestamp', '--date', dest='timestamp', default=None,
                         metavar='TIMESTAMP',
-                        help=('Zeitstempel/Datum. '
+                        help=('Zeitstempel/Datum (EBN/EBO: optional, aus TIFF-Header bzw. EXIF). '
                               'QDOP/EBN/EBO: YYYY-MM-DDthhmmss[cc]  '
                               'EBN/EBO Datum: YYYY-MM-DD  '
-                              'QDOP-DMC4: optional (MM-DD, YYYY-MM-DD oder voll); '
-                              'fehlende Teile aus den Streifen-Dateinamen / Systemjahr'))
+                              'QDOP-DMC4: optional (YYYY-MM-DD, MM-DD oder voll); '
+                              'sonst aus den Streifen-Dateinamen YYYYMMDD_Linie_hhmmss_...'))
     parser.add_argument('--delete', dest='delete', default=None, choices=list(DELETE_MODES),
                         help=('Erweitert: STAC-Daten löschen. asset = EIN Asset, '
                               'item = EIN Item inkl. Assets, date = ALLE Items eines Datums. '
@@ -1119,8 +1171,9 @@ def main():
     args = parser.parse_args()
     # Vollständig via CLI: --product + --input + --timestamp.
     # Bei qdop-dmc4 ist --timestamp optional (kommt aus den Streifen-Dateinamen, Issue #24).
+    # Bei ebn/ebo ebenfalls (Datum aus TIFF-Header bzw. EXIF, Issue #36).
     _is_full_cli = bool(args.product and args.input_dir
-                        and (args.timestamp or args.product == 'qdop-dmc4'))
+                        and (args.timestamp or args.product in ('qdop-dmc4', 'ebn', 'ebo')))
 
     # Erweiterte Option "Daten löschen" (Issue #30): CLI-Parameter prüfen
     if args.delete and (args.product or args.input_dir or args.timestamp):
@@ -1211,6 +1264,11 @@ def main():
                 return 1
             if args.upload and not _is_full_cli:
                 show_existing_items_for_date(hostname, (username, password), timestamp_or_date)
+        elif product_type in (ProductType.EBN, ProductType.EBO) and not args.timestamp:
+            # EBN/EBO: Datum aus TIFF-Header bzw. EXIF (Issue #36)
+            timestamp_or_date = get_photo_date(input_dir, product_type, interactive=not _is_full_cli)
+            if timestamp_or_date is None:
+                return 1
         elif args.timestamp:
             ts = normalize_cli_timestamp(args.timestamp.lower().strip())
             if product_type in (ProductType.EBN, ProductType.EBO):

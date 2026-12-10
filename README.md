@@ -426,12 +426,11 @@ Lauf mit klarer Fehlermeldung ab, statt die Konvertierung zu versuchen.
 - Liegen TIF-Dateien im Ordner, wird im TIF-Modus verarbeitet
 
 #### Datum (`--timestamp`)
-Das Datum bestimmt das KML-/CSV-Overview-Item (`ram-YYYY-MM-DDt23595900`) und welche Items die KML-/CSV-Abfrage findet. Die Uhrzeit pro Bild kommt immer aus den Dateien.
+Gilt gleich für EBN und EBO, für TIF (DMC-4-Thumbnails) und JPEG.
 
-- **TIF (DMC-4-Thumbnails), EBN und EBO:** `--timestamp` ist **optional**. Fehlt er, wird das Datum aus `TIFFTAG_DATETIME` aller TIF-Dateien gelesen (dieselbe Quelle wie für die Bild-Items). Im CLI läuft das ohne Rückfrage; im Dialog erscheint das Datum als **Vorschlag** (Enter = übernehmen).
-  - Stammen die Dateien von **mehreren Tagen** oder steht in keiner Datei ein Datum, bricht der CLI-Lauf mit Erklärung ab: dann `--timestamp` angeben oder die Dateien pro Tag in eigene Ordner legen.
-  - Ordnername, Änderungsdatum der Datei oder das heutige Datum werden **nie** verwendet.
-- **JPEG:** wie bisher, das Datum muss angegeben werden (`--timestamp YYYY-MM-DD` oder im Dialog).
+- `--timestamp` ist **optional**. Fehlt er, wird das Datum aus allen Bildern gelesen: bei TIF aus `TIFFTAG_DATETIME`, bei JPEG aus EXIF `DateTimeOriginal` (Fallback: Zeitstempel im Dateinamen). Im CLI läuft das ohne Rückfrage; im Dialog erscheint das Datum als **Vorschlag** (Enter = übernehmen, oder eigenes Datum eingeben).
+- Stammen die Bilder von **mehreren Tagen** oder steht in keinem Bild ein Datum, bricht der CLI-Lauf mit Erklärung ab: dann `--timestamp` angeben oder die Bilder pro Tag in eigene Ordner legen. Ordnername, Änderungsdatum der Datei oder das heutige Datum werden **nie** verwendet.
+- **Das gewählte Datum gilt für alles:** Item- und Asset-Namen aller Bilder (`ram-<Datum>t<Uhrzeit>...`), damit auch das STAC-`datetime`, und das KML-/CSV-Overview-Item (`ram-<Datum>t23595900`). Die **Uhrzeit** pro Bild kommt immer aus den Dateien. Wird ein anderes Datum angegeben als in den Bildern steht (z.B. `--timestamp 2000-01-01`), heissen die Items entsprechend `ram-2000-01-01t...`; im Dialog erscheint dazu eine Warnung. Die EXIF-Daten im hochgeladenen Bild bleiben unverändert.
 
 #### Workflow
 ```
@@ -985,7 +984,7 @@ python rapidmapping_processor.py --product ebn --input C:\data\rm --timestamp 20
 # EBO (Einzelbilder Oblique)
 python rapidmapping_processor.py --product ebo --input /data/rm --timestamp 2025-09-03
 
-# EBN/EBO mit DMC-4-Thumbnails (TIF) — Datum aus dem TIFF-Header, kein --timestamp nötig
+# EBN/EBO ohne --timestamp — Datum aus den Bildern (TIFF-Header bzw. EXIF)
 python rapidmapping_processor.py --product ebn --input C:\data\dmc4-thumbnails
 
 # QDOP RGB Mosaic — Zeitstempel mit Hundertelsekunden
@@ -1249,7 +1248,7 @@ MIT
 - **QDOP-DMC4: Zeitstempel aus den Streifen-Dateinamen (Issue #24)**: `--timestamp` ist bei `qdop-dmc4` optional. Uhrzeit (und Monat/Tag) kommen aus dem frühesten Streifen (`MMDD_hhmm_Linie_..._RGBN.tif`), das Jahr aus der Systemzeit (bei Zukunftsdatum Vorjahr). Im Dialog wird der Zeitstempel als Vorschlag angezeigt und es werden bereits vorhandene Items desselben Tages aufgelistet. Neue Funktion `configuration.suggest_dmc4_timestamp()`. Ohne passenden Dateinamen wird nie das heutige Datum eingesetzt
 - **STAC-Daten löschen in der EXE (Issue #30)**: Neue Optionen `--delete asset|item|date` und `--target`, im Dialog als Startfrage "Erweitert: STAC-Daten LÖSCHEN". Immer mit Anzeige und zwei Bestätigungen (`yes`, `I agree`). Die Logik in `utilities/util_stac_delete_ram.py` ist jetzt aus `rapidmapping_processor.py` importierbar (Imports repariert, URLs aus `configuration.py`), Ausgaben gehen ins Logging und damit in die Log-Datei. Ein Asset, das STAC mit 404 meldet (bereits gelöscht), blockiert das Löschen des Items nicht mehr
 - **README**: DeepWiki-Badge repariert (neue Bild-URL), Projektstruktur und Installations-Nummerierung aktualisiert
-- **EBN/EBO: Datum für DMC-4-Thumbnails (TIF) aus dem TIFF-Header (Issue #36)**: Liegen TIF-Dateien im Input-Verzeichnis, ist `--timestamp` optional. Das Datum kommt aus `TIFFTAG_DATETIME` aller Dateien (neue Funktion `photo_processor.suggest_photo_date_from_tifs()`); bei mehreren Tagen oder ohne Datum Abbruch mit Erklärung, nie das heutige Datum. Im Dialog als Vorschlag. Für JPEG bleibt das Datum Pflicht
+- **EBN/EBO: Datum aus den Bildern (Issue #36)**: `--timestamp` ist bei `ebn`/`ebo` optional, für TIF (DMC-4-Thumbnails, `TIFFTAG_DATETIME`) und JPEG (EXIF). Neue Funktion `photo_processor.suggest_photo_date()`; bei mehreren Tagen oder ohne Datum Abbruch mit Erklärung, nie das heutige Datum. Im Dialog als Vorschlag. Das gewählte (auch manuell geänderte) Datum gilt jetzt auch für die Item- und Asset-Namen der Bilder (`photo_processor.apply_date_override()`), die Uhrzeit bleibt aus den Bildern. Vorher bekamen die Bilder das Datum aus den Dateien und das Overview-Item das angegebene Datum: KML/CSV fanden dann keine Items und der Upload der TXT schlug fehl (404)
 
 ### v2.4 (2025-09)
 - **GUI**: Formularbasierte Oberfläche (`0_GUI_rapidmapping_STACimport.py`) als Alternative zur CLI, baut dieselben CLI-Flags und läuft weiterhin über `rapidmapping_processor.py`/`.exe` als Subprocess

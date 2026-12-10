@@ -384,39 +384,37 @@ def get_dmc4_timestamp(input_dir, raw_timestamp, interactive):
     return timestamp
 
 
-def _input_has_tifs(path):
-    """True, wenn direkt im Verzeichnis TIF-Dateien liegen (nur Dateiendung, schnell)."""
-    p = Path(path)
-    if not p.is_dir():
-        return False
-    return any(f.is_file() and f.suffix.lower() in ('.tif', '.tiff') for f in p.iterdir())
-
-
 def get_photo_date(input_dir, product_type, interactive):
     """
-    EBN/EBO mit TIF-Dateien (DMC-4-Thumbnails): Datum aus TIFFTAG_DATETIME (Issue #36).
+    EBN/EBO: Aufnahmedatum aus den Bildern (Issue #36).
+    TIF (DMC-4-Thumbnails): TIFFTAG_DATETIME; JPEG: EXIF (Fallback Dateiname).
 
     CLI (interactive=False): ohne Rückfrage; bei Problemen None + klare Meldung.
     Dialog (interactive=True): Vorschlag, per Enter übernehmbar oder überschreibbar.
+    Das gewählte Datum gilt danach auch für die Item- und Asset-Namen der Bilder.
 
     Returns:
         str | None: Datum 'YYYY-MM-DD' oder None bei Fehler
     """
-    from utilities.photo_processor import suggest_photo_date_from_tifs
+    from utilities.photo_processor import suggest_photo_date
 
-    logger.info(" Lese Aufnahmedatum aus den TIF-Dateien...")
-    date, info = suggest_photo_date_from_tifs(Path(input_dir))
+    logger.info(" Lese Aufnahmedatum aus den Bildern...")
+    date, info = suggest_photo_date(Path(input_dir))
 
     if interactive:
         if date is None:
             logger.warning(f"! Kein automatischer Vorschlag möglich: {info}")
             return prompt_timestamp(product_type)
-        return prompt_timestamp(product_type, default=date, default_info=f"({info})")
+        chosen = prompt_timestamp(product_type, default=date, default_info=f"({info})")
+        if chosen != date:
+            logger.warning(f"! Manuelles Datum {chosen} weicht vom Datum in den Bildern ({date}) ab: "
+                           f"Item- und Asset-Namen erhalten {chosen}, die Uhrzeit bleibt aus den Bildern.")
+        return chosen
 
     if date is None:
-        logger.error(f"✗ Aufnahmedatum konnte nicht aus den TIF-Dateien bestimmt werden: {info}")
+        logger.error(f"✗ Aufnahmedatum konnte nicht aus den Bildern bestimmt werden: {info}")
         logger.error("  Was tun: Datum mit --timestamp angeben, z.B. --timestamp 2025-07-10 "
-                     "(bei mehreren Tagen: Dateien pro Tag in eigene Ordner aufteilen).")
+                     "(bei mehreren Tagen: Bilder pro Tag in eigene Ordner aufteilen).")
         return None
     logger.info(f"✓ Datum ({product_type.value}, automatisch): {date}  ({info})")
     return date
@@ -975,6 +973,7 @@ def process_photos_workflow(
             environment=environment,
             upload_enabled=upload_enabled,
             debug=debug,
+            date=date,
         )
 
         if not result:
@@ -1107,7 +1106,8 @@ def main():
     python rapidmapping_processor.py --proxy BVCOL  --product ebn --input /data --timestamp 2025-09-03
     python rapidmapping_processor.py --secrets-dir C:\\oed\\temp\\rm\\secrets --product ebn --input /data --timestamp 2025-09-03
 
-    EBN/EBO mit DMC-4-Thumbnails (TIF): Datum kommt aus dem TIFF-Header (--timestamp optional):
+    EBN/EBO: Datum kommt aus den Bildern (TIFF-Header bzw. EXIF, --timestamp optional).
+    Ein angegebenes Datum gilt auch für die Item- und Asset-Namen (Uhrzeit aus den Bildern):
     python rapidmapping_processor.py --product ebn --input /data/thumbnails
 
     DMC4: Zeitstempel kommt aus den Streifen-Dateinamen (--timestamp optional):
@@ -1137,7 +1137,7 @@ def main():
                         help='Produkttyp: ebn, ebo, qdop-rgb, qdop-nrg, qdop-dmc4')
     parser.add_argument('--timestamp', '--date', dest='timestamp', default=None,
                         metavar='TIMESTAMP',
-                        help=('Zeitstempel/Datum (EBN/EBO mit TIF-Dateien: optional, aus TIFF-Header). '
+                        help=('Zeitstempel/Datum (EBN/EBO: optional, aus TIFF-Header bzw. EXIF). '
                               'QDOP/EBN/EBO: YYYY-MM-DDthhmmss[cc]  '
                               'EBN/EBO Datum: YYYY-MM-DD  '
                               'QDOP-DMC4: optional (MM-DD, YYYY-MM-DD oder voll); '
@@ -1171,11 +1171,9 @@ def main():
     args = parser.parse_args()
     # Vollständig via CLI: --product + --input + --timestamp.
     # Bei qdop-dmc4 ist --timestamp optional (kommt aus den Streifen-Dateinamen, Issue #24).
-    # Bei ebn/ebo mit TIF-Dateien (DMC-4-Thumbnails) ebenfalls (Datum aus TIFF-Header, Issue #36).
-    _photo_date_from_tifs = bool(args.product in ('ebn', 'ebo') and args.input_dir
-                                 and not args.timestamp and _input_has_tifs(args.input_dir))
+    # Bei ebn/ebo ebenfalls (Datum aus TIFF-Header bzw. EXIF, Issue #36).
     _is_full_cli = bool(args.product and args.input_dir
-                        and (args.timestamp or args.product == 'qdop-dmc4' or _photo_date_from_tifs))
+                        and (args.timestamp or args.product in ('qdop-dmc4', 'ebn', 'ebo')))
 
     # Erweiterte Option "Daten löschen" (Issue #30): CLI-Parameter prüfen
     if args.delete and (args.product or args.input_dir or args.timestamp):
@@ -1266,9 +1264,8 @@ def main():
                 return 1
             if args.upload and not _is_full_cli:
                 show_existing_items_for_date(hostname, (username, password), timestamp_or_date)
-        elif (product_type in (ProductType.EBN, ProductType.EBO)
-              and not args.timestamp and _input_has_tifs(input_dir)):
-            # EBN/EBO mit DMC-4-Thumbnails (TIF): Datum aus TIFF-Header (Issue #36)
+        elif product_type in (ProductType.EBN, ProductType.EBO) and not args.timestamp:
+            # EBN/EBO: Datum aus TIFF-Header bzw. EXIF (Issue #36)
             timestamp_or_date = get_photo_date(input_dir, product_type, interactive=not _is_full_cli)
             if timestamp_or_date is None:
                 return 1
